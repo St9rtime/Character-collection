@@ -1,0 +1,6 @@
+{
+  "name": "Koleksi Karakter",
+  "description": "Aplikasi web mobile-first untuk mengelola koleksi karakter, fandom, perbandingan tinggi presisi, peta hubungan, mini-game, dan ekspor fleksibel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
