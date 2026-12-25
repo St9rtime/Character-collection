@@ -140,100 +140,200 @@ export async function removeWhiteBackground(
  * If the image has an opaque white background, optionally strips it first.
  */
 const trimCache = new Map<string, TrimmedImageResult>();
+const trimPending = new Map<string, Promise<TrimmedImageResult>>();
 
 export async function trimTransparentBounds(
   src: string,
-  autoRemoveWhite = true
+  autoRemoveWhite = true,
+  maxDim = 720
 ): Promise<TrimmedImageResult> {
-  const cacheKey = `${src.slice(0, 96)}|${src.length}|${autoRemoveWhite}`;
+  const cacheKey = `${src.slice(0, 96)}|${src.length}|${autoRemoveWhite}|${maxDim}`;
   const cached = trimCache.get(cacheKey);
   if (cached) return cached;
+  const inflight = trimPending.get(cacheKey);
+  if (inflight) return inflight;
 
-  const img = await loadImage(src);
-  const maxDim = 960;
-  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(1, Math.round(img.naturalWidth * scale));
-  const h = Math.max(1, Math.round(img.naturalHeight * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  ctx.drawImage(img, 0, 0, w, h);
-  const imgData = ctx.getImageData(0, 0, w, h);
-  const { data } = imgData;
+  const task = (async () => {
+    const img = await loadImage(src);
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const { data } = imgData;
 
-  // Check if corners already have transparency
-  const cornerAlpha =
-    (data[3] + data[(w - 1) * 4 + 3] + data[(h - 1) * w * 4 + 3] + data[((h - 1) * w + w - 1) * 4 + 3]) / 4;
-  let hasAlpha = cornerAlpha < 200;
+    // Check if corners already have transparency
+    const cornerAlpha =
+      (data[3] + data[(w - 1) * 4 + 3] + data[(h - 1) * w * 4 + 3] + data[((h - 1) * w + w - 1) * 4 + 3]) / 4;
+    let hasAlpha = cornerAlpha < 200;
 
-  if (!hasAlpha && autoRemoveWhite) {
-    // Only remove white if corners look near-white
-    const isCornerWhite = (x: number, y: number) => {
-      const i = (y * w + x) * 4;
-      return data[i] > 235 && data[i + 1] > 235 && data[i + 2] > 235;
-    };
-    const whiteCorners = [
-      isCornerWhite(0, 0),
-      isCornerWhite(w - 1, 0),
-      isCornerWhite(0, h - 1),
-      isCornerWhite(w - 1, h - 1),
-    ].filter(Boolean).length;
-    if (whiteCorners >= 3) {
-      floodRemoveWhiteBg(imgData, 34);
-      ctx.putImageData(imgData, 0, 0);
-      hasAlpha = true;
-    }
-  }
-
-  let top = h,
-    bottom = -1,
-    left = w,
-    right = -1;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const a = data[(y * w + x) * 4 + 3];
-      if (a > 24) {
-        if (y < top) top = y;
-        if (y > bottom) bottom = y;
-        if (x < left) left = x;
-        if (x > right) right = x;
+    if (!hasAlpha && autoRemoveWhite) {
+      // Only remove white if corners look near-white
+      const isCornerWhite = (x: number, y: number) => {
+        const i = (y * w + x) * 4;
+        return data[i] > 235 && data[i + 1] > 235 && data[i + 2] > 235;
+      };
+      const whiteCorners = [
+        isCornerWhite(0, 0),
+        isCornerWhite(w - 1, 0),
+        isCornerWhite(0, h - 1),
+        isCornerWhite(w - 1, h - 1),
+      ].filter(Boolean).length;
+      if (whiteCorners >= 3) {
+        floodRemoveWhiteBg(imgData, 34);
+        ctx.putImageData(imgData, 0, 0);
+        hasAlpha = true;
       }
     }
-  }
 
-  if (bottom < top || right < left) {
+    let top = h,
+      bottom = -1,
+      left = w,
+      right = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const a = data[(y * w + x) * 4 + 3];
+        if (a > 24) {
+          if (y < top) top = y;
+          if (y > bottom) bottom = y;
+          if (x < left) left = x;
+          if (x > right) right = x;
+        }
+      }
+    }
+
+    if (bottom < top || right < left) {
+      const res: TrimmedImageResult = {
+        dataUrl: canvas.toDataURL('image/png'),
+        width: w,
+        height: h,
+        hasAlpha,
+        origWidth: img.naturalWidth,
+        origHeight: img.naturalHeight,
+      };
+      trimCache.set(cacheKey, res);
+      return res;
+    }
+
+    const cw = right - left + 1;
+    const ch = bottom - top + 1;
+    const out = document.createElement('canvas');
+    out.width = cw;
+    out.height = ch;
+    const octx = out.getContext('2d')!;
+    octx.drawImage(canvas, left, top, cw, ch, 0, 0, cw, ch);
+
+    // Use WebP when supported and smaller for transparent cutouts (much faster decode on mobile)
+    let outUrl: string;
+    try {
+      const webp = out.toDataURL('image/webp', 0.88);
+      outUrl = webp.startsWith('data:image/webp') ? webp : out.toDataURL('image/png');
+    } catch {
+      outUrl = out.toDataURL('image/png');
+    }
+
     const res: TrimmedImageResult = {
-      dataUrl: canvas.toDataURL('image/png'),
-      width: w,
-      height: h,
+      dataUrl: outUrl,
+      width: cw,
+      height: ch,
       hasAlpha,
       origWidth: img.naturalWidth,
       origHeight: img.naturalHeight,
     };
+    if (trimCache.size > 60) {
+      const firstKey = trimCache.keys().next().value;
+      if (firstKey) trimCache.delete(firstKey);
+    }
     trimCache.set(cacheKey, res);
     return res;
+  })();
+
+  trimPending.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    trimPending.delete(cacheKey);
   }
+}
 
-  const cw = right - left + 1;
-  const ch = bottom - top + 1;
-  const out = document.createElement('canvas');
-  out.width = cw;
-  out.height = ch;
-  const octx = out.getContext('2d')!;
-  octx.drawImage(canvas, left, top, cw, ch, 0, 0, cw, ch);
+const thumbCache = new Map<string, string>();
+const thumbPending = new Map<string, Promise<string>>();
 
-  const res: TrimmedImageResult = {
-    dataUrl: out.toDataURL('image/png'),
-    width: cw,
-    height: ch,
-    hasAlpha,
-    origWidth: img.naturalWidth,
-    origHeight: img.naturalHeight,
+/**
+ * Generates a lightweight compressed thumbnail data URL (cached in memory)
+ * so large user-uploaded images don't lag mobile grids.
+ */
+export async function getCompressedThumbnail(src: string, maxDim = 420): Promise<string> {
+  if (!src || src.length < 350_000) return src; // bundled/small URLs stay instant
+  const key = `${src.slice(0, 96)}|${src.length}|${maxDim}`;
+  const cached = thumbCache.get(key);
+  if (cached) return cached;
+  const inflight = thumbPending.get(key);
+  if (inflight) return inflight;
+  const task = compressImage(src, maxDim, 0.78, false).then((res) => {
+    if (thumbCache.size > 80) {
+      const firstKey = thumbCache.keys().next().value;
+      if (firstKey) thumbCache.delete(firstKey);
+    }
+    thumbCache.set(key, res);
+    return res;
+  });
+  thumbPending.set(key, task);
+  try {
+    return await task;
+  } finally {
+    thumbPending.delete(key);
+  }
+}
+
+export interface PreparedUploadResult {
+  url: string;
+  thumb420: string;
+  thumb200: string;
+  isPng: boolean;
+}
+
+/**
+ * Process an uploaded image once at upload time:
+ * - Downscale oversized files (keeping PNG transparency if PNG)
+ * - Generate 420px & 200px thumbnails and seed in-memory thumbCache immediately
+ */
+export async function prepareUploadedImage(
+  file: File,
+  maxDim = 1400
+): Promise<PreparedUploadResult> {
+  const rawUrl = await readFileAsDataUrl(file);
+  const isPng = file.type === 'image/png';
+  const img = await loadImage(rawUrl);
+
+  const renderResized = (limit: number, preferPng: boolean, q: number): string => {
+    const scale = Math.min(1, limit / Math.max(1, img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0, w, h);
+    if (preferPng) return c.toDataURL('image/png');
+    return c.toDataURL('image/jpeg', q);
   };
-  if (trimCache.size > 40) trimCache.clear();
-  trimCache.set(cacheKey, res);
-  return res;
+
+  const needsDownscale = Math.max(img.naturalWidth, img.naturalHeight) > maxDim || rawUrl.length > 1_200_000;
+  const url = needsDownscale ? renderResized(maxDim, isPng, 0.88) : rawUrl;
+  const thumb420 = renderResized(420, isPng, 0.8);
+  const thumb200 = renderResized(200, isPng, 0.78);
+
+  const baseKey = `${url.slice(0, 96)}|${url.length}`;
+  thumbCache.set(`${baseKey}|420`, thumb420);
+  thumbCache.set(`${baseKey}|520`, thumb420);
+  thumbCache.set(`${baseKey}|200`, thumb200);
+
+  return { url, thumb420, thumb200, isPng };
 }
 
 /**

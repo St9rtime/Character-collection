@@ -1,12 +1,17 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { Download, RotateCcw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { downloadBlob } from '../lib/imageUtils';
 import type { TierList } from '../types';
 import { CharImage } from '../components/CharImage';
+import { AnimatedTitle, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_LIQUID } from '../lib/motionPresets';
+import { playPop } from '../lib/sound';
 
 export const TierListView: React.FC = () => {
   const { tierLists, characters, saveTierList, openCharacter, pushToast } = useApp();
+  const { isHemat } = useMotionPrefs();
   const activeTier: TierList = tierLists[0] || {
     id: 'tier_main',
     name: 'Tier Kesayangan',
@@ -32,6 +37,7 @@ export const TierListView: React.FC = () => {
   const unplaced = characters.filter((c) => !placedSet.has(c.id));
 
   const moveToRow = async (charId: string, targetRowId: string | 'pool') => {
+    playPop();
     const nextRows = activeTier.rows.map((r) => ({
       ...r,
       characterIds: r.characterIds.filter((id) => id !== charId),
@@ -96,22 +102,19 @@ export const TierListView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 anim-fade-up">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-sky-600 dark:text-sky-400">
-            Peringkat Koleksi
-          </p>
-          <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white">
-            Tier List
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Seret karakter ke baris S–D, atau ketuk karakter lalu ketuk baris tujuan (mudah di HP!).
+        <div className="space-y-1">
+          <AnimatedTitle text="Tier list" accentColor="#0047FF" />
+          <p className="text-sm text-[#111318]/60 dark:text-white/60">
+            Seret karakter ke baris S–D, atau ketuk karakter lalu ketuk baris tujuan.
           </p>
         </div>
         <div className="flex gap-2">
-          <button
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={async () => {
+              playPop();
               await saveTierList({
                 ...activeTier,
                 rows: activeTier.rows.map((r) => ({ ...r, characterIds: [] })),
@@ -119,21 +122,22 @@ export const TierListView: React.FC = () => {
               });
               pushToast({ text: 'Semua karakter dikembalikan ke daftar bawah.', kind: 'info' });
             }}
-            className="min-h-[42px] px-3.5 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold flex items-center gap-1.5"
           >
             <RotateCcw size={14} /> Reset
-          </button>
-          <button
+          </motion.button>
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={handleExportPng}
-            className="min-h-[42px] px-4 rounded-xl bg-sky-600 text-white text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[42px] px-4 rounded-md bg-[#0047FF] hover:opacity-90 text-white text-xs font-bold flex items-center gap-1.5"
           >
             <Download size={14} /> Unduh PNG
-          </button>
+          </motion.button>
         </div>
       </div>
 
       {/* Tier Rows */}
-      <div className="space-y-2 rounded-3xl overflow-hidden border border-slate-200/80 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-2">
+      <div className="space-y-2 rounded-lg overflow-hidden bg-[#EEF1F5] dark:bg-[#1E2129] p-2">
         {activeTier.rows.map((row) => (
           <div
             key={row.id}
@@ -147,9 +151,9 @@ export const TierListView: React.FC = () => {
             onClick={() => {
               if (selectedCharId) moveToRow(selectedCharId, row.id);
             }}
-            className={`flex min-h-[92px] rounded-2xl overflow-hidden bg-white dark:bg-[#171A24] border transition-colors ${
+            className={`flex min-h-[92px] rounded-md overflow-hidden bg-white dark:bg-[#14161B] border transition-colors ${
               selectedCharId
-                ? 'border-dashed border-sky-400 cursor-pointer hover:bg-sky-50/50 dark:hover:bg-sky-950/20'
+                ? 'border-dashed border-[#0047FF] cursor-pointer hover:bg-[#0047FF]/5'
                 : 'border-transparent'
             }`}
           >
@@ -165,8 +169,12 @@ export const TierListView: React.FC = () => {
                 if (!c) return null;
                 const isSel = selectedCharId === c.id;
                 return (
-                  <button
+                  <motion.button
                     key={c.id}
+                    layout={!isHemat}
+                    layoutId={isHemat ? undefined : `tier-char-${c.id}`}
+                    transition={SPRING_LIQUID}
+                    whileTap={isHemat ? undefined : { scale: 0.94 }}
                     draggable
                     onDragStart={() => setDragCharId(c.id)}
                     onClick={(e) => {
@@ -177,8 +185,8 @@ export const TierListView: React.FC = () => {
                       e.stopPropagation();
                       openCharacter(c.id);
                     }}
-                    className={`w-16 h-18 sm:w-18 sm:h-20 rounded-xl overflow-hidden relative border-2 transition-transform hover:scale-105 ${
-                      isSel ? 'border-sky-500 ring-2 ring-sky-400' : 'border-transparent'
+                    className={`w-20 h-24 sm:w-22 sm:h-26 rounded-lg overflow-hidden relative hover:scale-105 shadow-sm ${
+                      isSel ? 'ring-2 ring-[#0047FF]' : ''
                     }`}
                     title={`${c.name} — klik untuk pindah, klik ganda untuk buka profil`}
                   >
@@ -188,10 +196,10 @@ export const TierListView: React.FC = () => {
                       accent={c.themeColor}
                       className="w-full h-full"
                     />
-                    <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9px] font-bold px-1 py-0.5 truncate">
+                    <span className="absolute inset-x-0 bottom-0 bg-[#111318]/90 text-white text-xs font-bold leading-tight px-1 py-1 truncate">
                       {c.name.split(' ')[0]}
                     </span>
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -211,12 +219,12 @@ export const TierListView: React.FC = () => {
         onClick={() => {
           if (selectedCharId) moveToRow(selectedCharId, 'pool');
         }}
-        className="p-4 rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 space-y-3"
+        className="p-4 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] space-y-3"
       >
-        <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-          Belum Masuk Tier ({unplaced.length})
+        <div className="text-xs font-bold text-[#111318]/60 dark:text-white/60">
+          Belum masuk tier ({unplaced.length})
           {selectedCharId && (
-            <span className="ml-2 text-sky-600 dark:text-sky-400">
+            <span className="ml-2 text-[#0047FF] dark:text-[#5B8CFF]">
               — Ketuk baris S–D di atas untuk memindahkan karakter terpilih
             </span>
           )}
@@ -225,16 +233,20 @@ export const TierListView: React.FC = () => {
           {unplaced.map((c) => {
             const isSel = selectedCharId === c.id;
             return (
-              <button
+              <motion.button
                 key={c.id}
+                layout={!isHemat}
+                layoutId={isHemat ? undefined : `tier-char-${c.id}`}
+                transition={SPRING_LIQUID}
+                whileTap={isHemat ? undefined : { scale: 0.94 }}
                 draggable
                 onDragStart={() => setDragCharId(c.id)}
                 onClick={(e) => {
                   e.stopPropagation();
                   setSelectedCharId(isSel ? null : c.id);
                 }}
-                className={`w-18 h-20 rounded-xl overflow-hidden relative border-2 transition-transform hover:scale-105 ${
-                  isSel ? 'border-sky-500 ring-2 ring-sky-400' : 'border-slate-200 dark:border-slate-700'
+                className={`w-20 h-24 sm:w-22 sm:h-26 rounded-lg overflow-hidden relative hover:scale-105 shadow-sm ${
+                  isSel ? 'ring-2 ring-[#0047FF]' : ''
                 }`}
               >
                 <CharImage
@@ -243,15 +255,15 @@ export const TierListView: React.FC = () => {
                   accent={c.themeColor}
                   className="w-full h-full"
                 />
-                <span className="absolute inset-x-0 bottom-0 bg-black/65 text-white text-[9px] font-bold px-1 py-0.5 truncate">
+                <span className="absolute inset-x-0 bottom-0 bg-[#111318]/90 text-white text-xs font-bold leading-tight px-1 py-1 truncate">
                   {c.name.split(' ')[0]}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
           {unplaced.length === 0 && (
-            <p className="text-xs text-slate-400 self-center">
-              Semua karakter sudah masuk peringkat!
+            <p className="text-xs text-[#111318]/45 dark:text-white/45 self-center">
+              Semua karakter sudah masuk peringkat.
             </p>
           )}
         </div>

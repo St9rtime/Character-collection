@@ -1,6 +1,12 @@
-import React, { useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Image, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { decodeImageUrl, isImageDecoded } from '../components/CharImage';
+import { Portal, useBodyScrollLock } from '../components/Portal';
+import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_LIQUID, SPRING_SNAP } from '../lib/motionPresets';
+import { playClick, playSheetClose } from '../lib/sound';
 
 interface PhotoEntry {
   id: string;
@@ -12,10 +18,153 @@ interface PhotoEntry {
   themeColor: string;
 }
 
+const GalleryTile: React.FC<{
+  photo: PhotoEntry;
+  idx: number;
+  isHemat: boolean;
+  onOpen: (p: PhotoEntry) => void;
+}> = React.memo(({ photo, idx, isHemat, onOpen }) => {
+  return (
+    <motion.button
+      initial={isHemat ? false : { opacity: 1, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileTap={isHemat ? undefined : { scale: 0.96 }}
+      transition={
+        isHemat
+          ? { duration: 0.1 }
+          : {
+              y: { duration: 0.22, delay: Math.min(6, idx) * 0.025, ease: [0.22, 1, 0.36, 1] },
+              scale: SPRING_SNAP,
+            }
+      }
+      onClick={() => onOpen(photo)}
+      className="group break-inside-avoid block w-full rounded-lg overflow-hidden bg-[#EEF1F5] dark:bg-[#1E2129] text-left relative"
+    >
+      <div className="relative w-full overflow-hidden">
+        <img
+          src={photo.url}
+          alt={photo.caption}
+          loading="eager"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="w-full h-auto block transition-transform duration-200 group-hover:scale-[1.03] opacity-100"
+        />
+      </div>
+      <div className="p-3 bg-[#EEF1F5] dark:bg-[#1E2129]">
+        <div className="font-display font-bold text-xs text-[#111318] dark:text-white truncate">
+          {photo.charName}
+        </div>
+        <div className="text-[11px] text-[#111318]/60 dark:text-white/60 truncate">
+          {photo.caption}
+        </div>
+      </div>
+    </motion.button>
+  );
+});
+
 export const GalleryView: React.FC = () => {
   const { characters, fandoms, openCharacter } = useApp();
+  const { isHemat } = useMotionPrefs();
   const [fandomFilter, setFandomFilter] = useState('all');
   const [lightbox, setLightbox] = useState<PhotoEntry | null>(null);
+  useBodyScrollLock(Boolean(lightbox));
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const pinchRef = useRef<{ dist: number; startScale: number } | null>(null);
+  const panRef = useRef<{ x: number; y: number; origX: number; origY: number } | null>(null);
+  const lastTapRef = useRef(0);
+
+  const openPhoto = (p: PhotoEntry) => {
+    playClick();
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+    setLightbox(p);
+  };
+
+  const closePhoto = () => {
+    playSheetClose();
+    setLightbox(null);
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+  };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchRef.current = { dist: Math.hypot(dx, dy), startScale: scale };
+      panRef.current = null;
+    } else if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lastTapRef.current < 280) {
+        setScale((s) => (s > 1.2 ? 1 : 2.1));
+        setOffset({ x: 0, y: 0 });
+      }
+      lastTapRef.current = now;
+      panRef.current = {
+        x: e.touches[0].clientX,
+        y: e.touches[0].clientY,
+        origX: offset.x,
+        origY: offset.y,
+      };
+    }
+  };
+
+  const touchRafRef = useRef<number | null>(null);
+  const pendingTouchRef = useRef<{ scale?: number; offset?: { x: number; y: number } }>({});
+
+  useEffect(() => {
+    return () => {
+      if (touchRafRef.current !== null) cancelAnimationFrame(touchRafRef.current);
+    };
+  }, []);
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length === 2 && pinchRef.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const next = Math.max(1, Math.min(3.5, (dist / Math.max(1, pinchRef.current.dist)) * pinchRef.current.startScale));
+      pendingTouchRef.current.scale = next;
+      if (next <= 1.02) pendingTouchRef.current.offset = { x: 0, y: 0 };
+    } else if (e.touches.length === 1 && panRef.current) {
+      const dx = e.touches[0].clientX - panRef.current.x;
+      const dy = e.touches[0].clientY - panRef.current.y;
+      if (scale > 1.05) {
+        pendingTouchRef.current.offset = { x: panRef.current.origX + dx, y: panRef.current.origY + dy };
+      } else if (dy > 0) {
+        pendingTouchRef.current.offset = { x: 0, y: dy };
+      }
+    } else {
+      return;
+    }
+
+    if (touchRafRef.current !== null) return;
+    touchRafRef.current = requestAnimationFrame(() => {
+      touchRafRef.current = null;
+      const p = pendingTouchRef.current;
+      pendingTouchRef.current = {};
+      if (p.scale !== undefined) setScale(p.scale);
+      if (p.offset !== undefined) setOffset(p.offset);
+    });
+  };
+
+  const handleTouchEnd = () => {
+    if (touchRafRef.current !== null) {
+      cancelAnimationFrame(touchRafRef.current);
+      touchRafRef.current = null;
+    }
+    const pendingOffset = pendingTouchRef.current.offset || offset;
+    const pendingScale = pendingTouchRef.current.scale ?? scale;
+    pendingTouchRef.current = {};
+    pinchRef.current = null;
+    if (pendingScale <= 1.05 && pendingOffset.y > 110) {
+      closePhoto();
+    } else if (pendingScale <= 1.05) {
+      setOffset({ x: 0, y: 0 });
+    }
+    panRef.current = null;
+  };
 
   const photos = useMemo<PhotoEntry[]>(() => {
     const out: PhotoEntry[] = [];
@@ -48,17 +197,46 @@ export const GalleryView: React.FC = () => {
     return out;
   }, [characters, fandomFilter]);
 
+  const PAGE_SIZE = 24;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [fandomFilter]);
+
+  useEffect(() => {
+    if (visibleCount >= photos.length) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(photos.length, prev + PAGE_SIZE));
+        }
+      },
+      { rootMargin: '280px 0px' }
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [visibleCount, photos.length]);
+
+  const visiblePhotos = useMemo(() => photos.slice(0, visibleCount), [photos, visibleCount]);
+
+  useEffect(() => {
+    visiblePhotos.forEach((p) => {
+      if (!isImageDecoded(p.url)) {
+        decodeImageUrl(p.url).catch(() => {});
+      }
+    });
+  }, [visiblePhotos]);
+
   return (
-    <div className="space-y-6 anim-fade-up">
+    <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pb-0">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-sky-600 dark:text-sky-400">
-            Arsip Visual
-          </p>
-          <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white">
-            Galeri Masonry
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+        <div className="space-y-1">
+          <AnimatedTitle text="Galeri" accentColor="#0047FF" />
+          <p className="text-sm text-[#111318]/60 dark:text-white/60 tabular-nums">
             {photos.length} foto dari seluruh koleksimu.
           </p>
         </div>
@@ -66,9 +244,9 @@ export const GalleryView: React.FC = () => {
         <select
           value={fandomFilter}
           onChange={(e) => setFandomFilter(e.target.value)}
-          className="min-h-[42px] px-3.5 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-sm font-semibold"
+          className="input-glow min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm font-bold text-[#111318] dark:text-white"
         >
-          <option value="all">Semua Universe</option>
+          <option value="all">Semua universe</option>
           {fandoms.map((f) => (
             <option key={f.id} value={f.id}>
               {f.name}
@@ -78,69 +256,104 @@ export const GalleryView: React.FC = () => {
       </div>
 
       {photos.length === 0 ? (
-        <div className="py-16 text-center rounded-3xl bg-white dark:bg-[#171A24] border border-dashed border-slate-300 dark:border-slate-700 text-slate-500">
-          Belum ada foto yang ditampilkan.
-        </div>
+        <EmptyStateIllustration
+          title="Belum ada foto yang ditampilkan"
+          subtitle="Unggah potret, full body, atau foto galeri pada karakter untuk dilihat di sini."
+          icon={<Image size={24} />}
+        />
       ) : (
-        <div className="columns-2 sm:columns-3 lg:columns-4 gap-3.5 space-y-3.5">
-          {photos.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => setLightbox(p)}
-              className="group break-inside-avoid block w-full rounded-2xl overflow-hidden bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 text-left relative"
-            >
-              <img
-                src={p.url}
-                alt={p.caption}
-                referrerPolicy="no-referrer"
-                className="w-full h-auto block transition-transform duration-300 group-hover:scale-[1.03]"
+        <>
+          <div className="columns-2 sm:columns-3 lg:columns-4 gap-4 space-y-4">
+            {visiblePhotos.map((p, idx) => (
+              <GalleryTile
+                key={p.id}
+                photo={p}
+                idx={idx}
+                isHemat={isHemat}
+                onOpen={openPhoto}
               />
-              <div className="p-2.5 bg-white dark:bg-[#171A24]">
-                <div className="font-display font-bold text-xs text-slate-900 dark:text-white truncate">
-                  {p.charName}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {p.caption}
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
+            ))}
+          </div>
+          {photos.length > visibleCount && (
+            <div ref={loadMoreRef} className="flex justify-center pt-2">
+              <button
+                onClick={() => setVisibleCount((prev) => Math.min(photos.length, prev + PAGE_SIZE))}
+                className="min-h-[42px] px-5 rounded-xl bg-[#EEF1F5] dark:bg-[#1E2129] text-sm font-bold text-[#111318] dark:text-white hover:bg-[#0047FF] hover:text-white transition-colors tabular-nums"
+              >
+                Muat lebih banyak ({photos.length - visibleCount} tersisa)
+              </button>
+            </div>
+          )}
+        </>
       )}
 
-      {lightbox && (
-        <div
-          className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-4 gap-4"
-          onClick={() => setLightbox(null)}
-        >
-          <button
-            onClick={() => setLightbox(null)}
-            className="absolute top-4 right-4 min-h-[44px] min-w-[44px] rounded-full bg-white/15 text-white flex items-center justify-center"
+      <Portal>
+        <AnimatePresence>
+          {lightbox && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: Math.max(0.35, 1 - Math.max(0, offset.y) / 260) }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 z-[86] bg-black/92 flex flex-col items-center justify-center p-4 gap-4 touch-none overscroll-contain"
+            onClick={closePhoto}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
           >
-            <X size={22} />
-          </button>
-          <img
-            src={lightbox.url}
-            alt={lightbox.caption}
-            className="max-h-[78vh] max-w-[92vw] object-contain rounded-xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-          <div className="flex items-center gap-3 text-white text-sm" onClick={(e) => e.stopPropagation()}>
-            <span>{lightbox.caption}</span>
-            <button
-              onClick={() => {
-                const cid = lightbox.charId;
-                setLightbox(null);
-                openCharacter(cid);
-              }}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white"
-              style={{ backgroundColor: lightbox.themeColor }}
-            >
-              Buka Profil
-            </button>
-          </div>
-        </div>
-      )}
+            <div className="absolute top-4 right-4 flex items-center gap-2 z-10" onClick={(e) => e.stopPropagation()}>
+              <button
+                onClick={() => setScale((s) => Math.max(1, Number((s - 0.4).toFixed(2))))}
+                className="min-h-[42px] min-w-[42px] rounded-xl bg-white/15 text-white flex items-center justify-center"
+                aria-label="Perkecil foto"
+              >
+                <ZoomOut size={18} />
+              </button>
+              <button
+                onClick={() => setScale((s) => Math.min(3.5, Number((s + 0.4).toFixed(2))))}
+                className="min-h-[42px] min-w-[42px] rounded-xl bg-white/15 text-white flex items-center justify-center"
+                aria-label="Perbesar foto"
+              >
+                <ZoomIn size={18} />
+              </button>
+              <button
+                onClick={closePhoto}
+                className="min-h-[42px] min-w-[42px] rounded-xl bg-white/15 text-white flex items-center justify-center"
+                aria-label="Tutup lightbox"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <motion.img
+              key={lightbox.id}
+              src={lightbox.url}
+              alt={lightbox.caption}
+              initial={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.82, y: 24 }}
+              animate={{ opacity: 1, scale, x: offset.x, y: offset.y }}
+              exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
+              transition={panRef.current || pinchRef.current ? { duration: 0 } : SPRING_LIQUID}
+              className="max-h-[75vh] max-w-[92vw] object-contain rounded-md select-none"
+              draggable={false}
+              onClick={(e) => e.stopPropagation()}
+            />
+            <div className="flex flex-wrap items-center justify-center gap-3 text-white text-sm" onClick={(e) => e.stopPropagation()}>
+              <span>{lightbox.caption}</span>
+              <button
+                onClick={() => {
+                  const cid = lightbox.charId;
+                  closePhoto();
+                  openCharacter(cid);
+                }}
+                className="px-3.5 py-1.5 rounded-md text-xs font-bold text-white"
+                style={{ backgroundColor: lightbox.themeColor }}
+              >
+                Buka profil
+              </button>
+            </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
     </div>
   );
 };

@@ -1,9 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   FlipHorizontal2,
+  Maximize2,
   Move,
   Plus,
   Save,
@@ -23,7 +27,11 @@ import {
   type TrimmedImageResult,
 } from '../lib/imageUtils';
 import { uid } from '../lib/db';
-import type { HeightLineup, LineupCharEntry } from '../types';
+import type { Character, HeightLineup, LineupCharEntry } from '../types';
+import { Portal, useBodyScrollLock } from '../components/Portal';
+import { ActionMorphButton, AnimatedTitle, JellySlider, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_BOUNCY, SPRING_LIQUID } from '../lib/motionPresets';
+import { playClick, playPop } from '../lib/sound';
 
 const BACKDROPS: Record<HeightLineup['backdrop'], { label: string; bg: string; fg: string; grid: string }> = {
   grid: {
@@ -58,6 +66,314 @@ const BACKDROPS: Record<HeightLineup['backdrop'], { label: string; bg: string; f
   },
 };
 
+const MIN_BODY_SPAN = 0.45;
+
+const HeightStageCharSlot = React.memo<{
+  char: Character;
+  entry: LineupCharEntry;
+  trimmed?: TrimmedImageResult;
+  idx: number;
+  isActive: boolean;
+  isHemat: boolean;
+  panMode: boolean;
+  unit: 'cm' | 'ft' | 'both';
+  stageHeightPx: number;
+  floorOffsetPx: number;
+  slotWidth: number;
+  renderedH: number;
+  targetBodyPx: number;
+  bottomOffset: number;
+  onToggleActive: (charId: string) => void;
+  onStartLineDrag: (charId: string, line: 'head' | 'foot', startY: number, startVal: number, renderedH: number) => void;
+}>(({
+  char,
+  entry,
+  trimmed,
+  idx,
+  isActive,
+  isHemat,
+  panMode,
+  unit,
+  stageHeightPx,
+  floorOffsetPx,
+  slotWidth,
+  renderedH,
+  targetBodyPx,
+  bottomOffset,
+  onToggleActive,
+  onStartLineDrag,
+}) => {
+  const hasHeight = Boolean(char.heightCm);
+  return (
+    <motion.div
+      exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: 22 }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      className="relative flex flex-col items-center shrink-0 group"
+      style={{
+        width: `${slotWidth}px`,
+        height: `${stageHeightPx}px`,
+      }}
+      onClick={() => {
+        if (!panMode) {
+          playPop();
+          onToggleActive(char.id);
+        }
+      }}
+    >
+      {/* True height indicator line at top of head */}
+      <motion.div
+        initial={isHemat ? false : { scaleX: 0.4, opacity: 1 }}
+        animate={{ scaleX: 1, opacity: 1 }}
+        transition={
+          isHemat
+            ? { duration: 0.1 }
+            : { ...SPRING_LIQUID, delay: Math.min(0.18, idx * 0.04) }
+        }
+        className="absolute inset-x-0 border-t-2 border-dotted pointer-events-none z-10 origin-center"
+        style={{
+          bottom: `${floorOffsetPx + targetBodyPx}px`,
+          borderColor: char.themeColor,
+        }}
+      >
+        <span
+          className={`absolute left-1/2 -translate-x-1/2 -top-5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-white whitespace-nowrap shadow-sm ${
+            isActive ? 'ring-2 ring-white/90' : ''
+          }`}
+          style={{ backgroundColor: char.themeColor }}
+        >
+          {hasHeight ? `${char.heightCm} cm` : 'Isi tinggi!'}
+        </span>
+      </motion.div>
+
+      {/* Artwork container positioned so footLine rests EXACTLY on floor line */}
+      <motion.div
+        initial={isHemat ? false : { y: -16, scaleY: 1.02, scaleX: 0.98, opacity: 1 }}
+        animate={{ y: 0, scaleY: 1, scaleX: 1, opacity: 1 }}
+        transition={
+          isHemat
+            ? { duration: 0.12 }
+            : { ...SPRING_BOUNCY, delay: Math.min(0.16, idx * 0.04) }
+        }
+        className="absolute left-1/2 -translate-x-1/2 cursor-pointer origin-bottom"
+        style={{
+          bottom: `${bottomOffset}px`,
+          height: `${renderedH}px`,
+          width: trimmed ? `${renderedH * (trimmed.width / trimmed.height)}px` : '70px',
+          maxWidth: '280px',
+        }}
+      >
+        {char.fullBodyUrl ? (
+          <img
+            src={trimmed?.dataUrl || char.fullBodyUrl}
+            alt={char.name}
+            draggable={false}
+            className="w-full h-full object-contain pointer-events-none"
+            style={{
+              transform: entry.flipX ? 'scaleX(-1)' : undefined,
+            }}
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-end opacity-65 text-slate-500">
+            <UserRound size={Math.max(40, renderedH * 0.6)} strokeWidth={1.3} />
+          </div>
+        )}
+
+        {/* Draggable Head Line & Foot Line when active */}
+        {isActive && (
+          <>
+            <div
+              data-no-ptr="true"
+              className="absolute left-[-16px] right-[-16px] h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
+              style={{ top: `${entry.headLine * 100}%` }}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartLineDrag(char.id, 'head', e.clientY, entry.headLine, renderedH);
+              }}
+            >
+              <div className="w-full border-t-2 border-rose-500" />
+              <span className="absolute -right-12 px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold whitespace-nowrap">
+                Kepala
+              </span>
+            </div>
+
+            <div
+              data-no-ptr="true"
+              className="absolute left-[-16px] right-[-16px] h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
+              style={{ top: `${entry.footLine * 100}%` }}
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onStartLineDrag(char.id, 'foot', e.clientY, entry.footLine, renderedH);
+              }}
+            >
+              <div className="w-full border-t-2 border-blue-500" />
+              <span className="absolute -right-10 px-1.5 py-0.5 rounded bg-blue-500 text-white text-[9px] font-bold whitespace-nowrap">
+                Kaki
+              </span>
+            </div>
+          </>
+        )}
+      </motion.div>
+
+      {/* Label under floor — aligned identically with reference items */}
+      <div className="absolute bottom-2 inset-x-0 h-[36px] flex flex-col items-center justify-center text-center pointer-events-none">
+        <div className="text-[11px] font-display font-bold leading-tight truncate max-w-full px-1">
+          {char.name.split(' ')[0]}
+        </div>
+        <div className="text-[10px] font-mono leading-tight opacity-75 whitespace-nowrap tabular-nums">
+          {hasHeight ? (
+            <>
+              {unit !== 'ft' && `${char.heightCm} cm`}
+              {unit === 'both' && ' · '}
+              {unit !== 'cm' && cmToFeetInches(char.heightCm!)}
+            </>
+          ) : (
+            '?'
+          )}
+        </div>
+      </div>
+    </motion.div>
+  );
+});
+
+const HeightCalibrationCard = React.memo<{
+  char: Character;
+  entry: LineupCharEntry;
+  idx: number;
+  total: number;
+  isActive: boolean;
+  isHemat: boolean;
+  heightDraft: string;
+  onToggleActive: (charId: string) => void;
+  onMove: (idx: number, dir: -1 | 1) => void;
+  onUpdateEntry: (charId: string, partial: Partial<LineupCharEntry>) => void;
+  onRemove: (charId: string) => void;
+  onHeightDraftChange: (charId: string, val: string) => void;
+  onSaveHeight: (char: Character, val: number) => Promise<void>;
+}>(({
+  char,
+  entry,
+  idx,
+  total,
+  isActive,
+  isHemat,
+  heightDraft,
+  onToggleActive,
+  onMove,
+  onUpdateEntry,
+  onRemove,
+  onHeightDraftChange,
+  onSaveHeight,
+}) => (
+  <motion.div
+    initial={isHemat ? false : { opacity: 1, y: 8, scale: 0.985 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.9, y: -8 }}
+    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+    className={`p-4 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] space-y-2.5 ${
+      isActive ? 'ring-2 ring-[#0047FF]' : ''
+    }`}
+  >
+    <div className="flex items-center justify-between gap-2">
+      <button
+        onClick={() => onToggleActive(char.id)}
+        className="font-display font-bold text-sm text-left truncate flex items-center gap-2 text-[#111318] dark:text-white"
+      >
+        <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: char.themeColor }} />
+        {char.name}
+      </button>
+      <div className="flex items-center gap-0.5">
+        <button
+          onClick={() => onMove(idx, -1)}
+          disabled={idx === 0}
+          className="p-1.5 rounded-md hover:bg-white dark:hover:bg-[#14161B] disabled:opacity-30"
+          aria-label="Geser kiri"
+        >
+          <ChevronLeft size={14} />
+        </button>
+        <button
+          onClick={() => onMove(idx, 1)}
+          disabled={idx === total - 1}
+          className="p-1.5 rounded-md hover:bg-white dark:hover:bg-[#14161B] disabled:opacity-30"
+          aria-label="Geser kanan"
+        >
+          <ChevronRight size={14} />
+        </button>
+        <button
+          onClick={() => onUpdateEntry(char.id, { flipX: !entry.flipX })}
+          className={`p-1.5 rounded-md ${entry.flipX ? 'bg-[#0047FF] text-white' : 'hover:bg-white dark:hover:bg-[#14161B]'}`}
+          title="Balik arah"
+          aria-label="Balik arah"
+        >
+          <FlipHorizontal2 size={14} />
+        </button>
+        <button
+          onClick={() => {
+            playPop();
+            onRemove(char.id);
+          }}
+          className="icon-trash-hover p-1.5 rounded-md text-rose-500 hover:bg-rose-500/10"
+          aria-label="Keluarkan"
+        >
+          <Trash2 size={14} />
+        </button>
+      </div>
+    </div>
+
+    {!char.heightCm ? (
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          placeholder="Isi tinggi (cm)…"
+          value={heightDraft}
+          onChange={(e) => onHeightDraftChange(char.id, e.target.value)}
+          className="flex-1 px-2.5 py-1.5 rounded-md bg-white dark:bg-[#14161B] text-xs tabular-nums"
+        />
+        <button
+          onClick={async () => {
+            const val = Number(heightDraft);
+            if (!val) return;
+            await onSaveHeight(char, val);
+          }}
+          className="px-2.5 py-1.5 rounded-md bg-[#FF6B1A] text-white text-xs font-bold"
+        >
+          Simpan
+        </button>
+      </div>
+    ) : (
+      <div className="grid grid-cols-2 gap-3">
+        <JellySlider
+          label="Garis kepala"
+          min={0}
+          max={35}
+          value={Math.round(entry.headLine * 100)}
+          formatValue={(v) => `${v}%`}
+          accentColor="#F43F5E"
+          onChange={(num) => {
+            const v = num / 100;
+            onUpdateEntry(char.id, { headLine: Math.max(0, Math.min(v, entry.footLine - MIN_BODY_SPAN)) });
+          }}
+        />
+        <JellySlider
+          label="Garis kaki"
+          min={65}
+          max={100}
+          value={Math.round(entry.footLine * 100)}
+          formatValue={(v) => `${v}%`}
+          accentColor="#0047FF"
+          onChange={(num) => {
+            const v = num / 100;
+            onUpdateEntry(char.id, { footLine: Math.min(1, Math.max(v, entry.headLine + MIN_BODY_SPAN)) });
+          }}
+        />
+      </div>
+    )}
+  </motion.div>
+));
+
 export const HeightCompareView: React.FC = () => {
   const {
     characters,
@@ -71,8 +387,20 @@ export const HeightCompareView: React.FC = () => {
     saveCharacter,
     pushToast,
   } = useApp();
+  const { isHemat } = useMotionPrefs();
+
+  const ACTIVE_LINEUP_KEY = 'kk-active-lineup-v1';
 
   const [entries, setEntries] = useState<LineupCharEntry[]>(() => {
+    try {
+      const saved = window.localStorage.getItem(ACTIVE_LINEUP_KEY);
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
     if (lineups[0]?.entries?.length) return lineups[0].entries;
     return characters.slice(0, 3).map((c) => ({
       characterId: c.id,
@@ -81,11 +409,24 @@ export const HeightCompareView: React.FC = () => {
       flipX: false,
     }));
   });
+
+  // Persist working lineup (including empty 0/10) so switching menus never restores deleted defaults
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ACTIVE_LINEUP_KEY, JSON.stringify(entries));
+    } catch {
+      // ignore storage errors
+    }
+  }, [entries]);
+
   const [backdrop, setBackdrop] = useState<HeightLineup['backdrop']>('grid');
   const [showAvgHuman, setShowAvgHuman] = useState(true);
   const [showDoor, setShowDoor] = useState(true);
   const [showMyHeight, setShowMyHeight] = useState(false);
   const [unit, setUnit] = useState<'cm' | 'ft' | 'both'>('both');
+  const [unitSheetOpen, setUnitSheetOpen] = useState(false);
+  const [backdropSheetOpen, setBackdropSheetOpen] = useState(false);
+  useBodyScrollLock(unitSheetOpen || backdropSheetOpen);
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panMode, setPanMode] = useState(false);
@@ -95,6 +436,10 @@ export const HeightCompareView: React.FC = () => {
   const [showSaveBar, setShowSaveBar] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [heightInputMap, setHeightInputMap] = useState<Record<string, string>>({});
+  const [stageWidth, setStageWidth] = useState(() =>
+    typeof window !== 'undefined' ? Math.min(960, Math.max(300, window.innerWidth - 36)) : 360
+  );
+  const autoFittedRef = useRef(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const dragLineRef = useRef<{
@@ -105,6 +450,14 @@ export const HeightCompareView: React.FC = () => {
     renderedH: number;
   } | null>(null);
   const panDragRef = useRef<{ startX: number; origPan: number } | null>(null);
+  const pointerRafRef = useRef<number | null>(null);
+  const pendingPointerRef = useRef<{ clientX: number; clientY: number } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pointerRafRef.current) cancelAnimationFrame(pointerRafRef.current);
+    };
+  }, []);
 
   // Handle preload jump from CharacterDetailView
   useEffect(() => {
@@ -165,21 +518,106 @@ export const HeightCompareView: React.FC = () => {
     }[];
   }, [entries, characters, trimmedMap]);
 
-  // Determine vertical scale (px per cm)
+  // Determine vertical scale (px per cm) with tighter headroom so characters fill the stage boldly
   const maxHeightCm = useMemo(() => {
-    let m = 190;
+    let m = 180;
     for (const r of resolved) {
       if (r.char.heightCm && r.char.heightCm > m) m = r.char.heightCm;
     }
-    if (showDoor && 205 > m) m = 205;
+    if (showDoor && 200 > m) m = 200;
     if (showMyHeight && settings.userHeightCm > m) m = settings.userHeightCm;
-    return Math.ceil((m + 20) / 10) * 10;
+    return Math.ceil((m + 8) / 10) * 10;
   }, [resolved, showDoor, showMyHeight, settings.userHeightCm]);
 
-  const stageHeightPx = 420;
-  const floorOffsetPx = 56;
-  const usableHeightPx = stageHeightPx - floorOffsetPx - 36;
-  const pxPerCm = (usableHeightPx / maxHeightCm) * zoom;
+  const isNarrowStage = stageWidth > 0 && stageWidth < 520;
+  const stageHeightPx = isNarrowStage ? 450 : 470;
+  const floorOffsetPx = 54;
+  const usableHeightPx = stageHeightPx - floorOffsetPx - 18;
+  const basePxPerCm = usableHeightPx / maxHeightCm;
+  const pxPerCm = basePxPerCm * zoom;
+
+  const getSafeBodySpan = (headLine: number, footLine: number) =>
+    Math.max(MIN_BODY_SPAN, Math.min(1, footLine - headLine));
+
+  const getCharSlotWidth = (
+    cm: number,
+    headLine: number,
+    footLine: number,
+    trimmed?: TrimmedImageResult,
+    scale = 1
+  ) => {
+    const bodySpan = getSafeBodySpan(headLine, footLine);
+    const rawH = ((cm * basePxPerCm) / bodySpan) * scale;
+    const renderedH = Math.min(usableHeightPx * 1.38 * scale, rawH);
+    const ratio = trimmed ? Math.max(0.3, Math.min(0.66, trimmed.width / trimmed.height)) : 0.42;
+    return Math.max(isNarrowStage ? 42 : 56, Math.min(200, renderedH * ratio));
+  };
+
+  const computeFitZoom = useMemo(() => {
+    return (availW: number) => {
+      if (availW <= 0) return 1;
+      const isNarrow = availW < 520;
+      const sidePad = isNarrow ? 30 : 88;
+      const gap = isNarrow ? 6 : 20;
+      const slots: number[] = [];
+      if (showDoor) slots.push(Math.max(28, 78 * basePxPerCm));
+      if (showAvgHuman) slots.push(Math.max(22, 48 * basePxPerCm));
+      for (const r of resolved) {
+        const cm = r.char.heightCm || 170;
+        const bodySpan = getSafeBodySpan(r.entry.headLine, r.entry.footLine);
+        const h1 = Math.min(usableHeightPx * 1.38, (cm * basePxPerCm) / bodySpan);
+        const ratio = r.trimmed ? Math.max(0.3, Math.min(0.66, r.trimmed.width / r.trimmed.height)) : 0.42;
+        slots.push(Math.max(isNarrow ? 40 : 52, h1 * ratio));
+      }
+      if (!slots.length) return 1;
+      const contentAt1 = slots.reduce((a, b) => a + b, 0) + gap * Math.max(0, slots.length - 1);
+      const fit = (availW - sidePad) / Math.max(1, contentAt1);
+      // Bold vertical fill on phones & desktop without excessive headroom
+      return Math.max(0.68, Math.min(1.42, Number(fit.toFixed(2))));
+    };
+  }, [basePxPerCm, usableHeightPx, resolved, showDoor, showAvgHuman]);
+
+  // Track stage container width synchronously on mount and on resize
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const w = el.clientWidth;
+    if (w > 0) setStageWidth(w);
+  }, []);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((roEntries) => {
+      const w = roEntries[0]?.contentRect?.width || 0;
+      if (w > 0) setStageWidth(w);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const fitSignature = `${entries.map((e) => e.characterId).join(',')}|${showDoor ? 1 : 0}|${showAvgHuman ? 1 : 0}|${Object.keys(trimmedMap).length}`;
+  const lastFitSigRef = useRef('');
+
+  useEffect(() => {
+    if (stageWidth <= 0 || !resolved.length) return;
+    if (!autoFittedRef.current || lastFitSigRef.current !== fitSignature) {
+      autoFittedRef.current = true;
+      lastFitSigRef.current = fitSignature;
+      setZoom(computeFitZoom(stageWidth));
+      setPanX(0);
+    }
+  }, [stageWidth, resolved.length, fitSignature, computeFitZoom]);
+
+  const handleFitToScreen = () => {
+    playClick();
+    const w = stageRef.current?.clientWidth || stageWidth;
+    if (w > 0) {
+      setZoom(computeFitZoom(w));
+      setPanX(0);
+      if (stageRef.current) stageRef.current.scrollLeft = 0;
+    }
+  };
 
   // Height differences summary
   const diffs = useMemo(() => {
@@ -199,44 +637,87 @@ export const HeightCompareView: React.FC = () => {
   const rulerMarks: number[] = [];
   for (let cm = 0; cm <= maxHeightCm; cm += rulerStep) rulerMarks.push(cm);
 
-  const updateEntry = (charId: string, partial: Partial<LineupCharEntry>) => {
+  const updateEntry = useCallback((charId: string, partial: Partial<LineupCharEntry>) => {
     setEntries((prev) =>
       prev.map((e) => (e.characterId === charId ? { ...e, ...partial } : e))
     );
-  };
+  }, []);
 
-  const moveEntry = (idx: number, dir: -1 | 1) => {
-    const next = [...entries];
-    const target = idx + dir;
-    if (target < 0 || target >= next.length) return;
-    [next[idx], next[target]] = [next[target], next[idx]];
-    setEntries(next);
-  };
+  const moveEntry = useCallback((idx: number, dir: -1 | 1) => {
+    setEntries((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  }, []);
 
-  // Pointer listeners for dragging head/foot line
+  const toggleActiveEdit = useCallback((charId: string) => {
+    setActiveEditId((prev) => (prev === charId ? null : charId));
+  }, []);
+
+  const removeEntry = useCallback((charId: string) => {
+    setEntries((prev) => prev.filter((e) => e.characterId !== charId));
+  }, []);
+
+  const startLineDrag = useCallback(
+    (charId: string, line: 'head' | 'foot', startY: number, startVal: number, renderedH: number) => {
+      dragLineRef.current = { charId, line, startY, startVal, renderedH };
+    },
+    []
+  );
+
+  const handleHeightDraftChange = useCallback((charId: string, val: string) => {
+    setHeightInputMap((p) => ({ ...p, [charId]: val }));
+  }, []);
+
+  const handleQuickSaveHeight = useCallback(
+    async (char: Character, val: number) => {
+      await saveCharacter({ ...char, heightCm: val });
+      pushToast({ text: `Tinggi ${char.name} diatur ${val} cm.`, kind: 'success' });
+    },
+    [saveCharacter, pushToast]
+  );
+
+  // Pointer listeners for dragging head/foot line (RAF-coalesced: max 1 setState per frame)
   const handleStagePointerMove = (e: React.PointerEvent) => {
-    if (dragLineRef.current) {
-      const { charId, line, startY, startVal, renderedH } = dragLineRef.current;
-      const dy = e.clientY - startY;
-      const fracDelta = dy / Math.max(40, renderedH);
-      const nextVal = Math.max(0, Math.min(1, startVal + fracDelta));
-      const cur = entries.find((x) => x.characterId === charId);
-      if (!cur) return;
-      if (line === 'head') {
-        updateEntry(charId, { headLine: Math.min(nextVal, cur.footLine - 0.15) });
-      } else {
-        updateEntry(charId, { footLine: Math.max(nextVal, cur.headLine + 0.15) });
+    if (!dragLineRef.current && !panDragRef.current) return;
+    pendingPointerRef.current = { clientX: e.clientX, clientY: e.clientY };
+    if (pointerRafRef.current) return;
+    pointerRafRef.current = requestAnimationFrame(() => {
+      pointerRafRef.current = null;
+      const pos = pendingPointerRef.current;
+      if (!pos) return;
+      if (dragLineRef.current) {
+        const { charId, line, startY, startVal, renderedH } = dragLineRef.current;
+        const dy = pos.clientY - startY;
+        const fracDelta = dy / Math.max(40, renderedH);
+        const nextVal = Math.max(0, Math.min(1, startVal + fracDelta));
+        setEntries((prev) =>
+          prev.map((cur) => {
+            if (cur.characterId !== charId) return cur;
+            return line === 'head'
+              ? { ...cur, headLine: Math.max(0, Math.min(nextVal, cur.footLine - MIN_BODY_SPAN)) }
+              : { ...cur, footLine: Math.min(1, Math.max(nextVal, cur.headLine + MIN_BODY_SPAN)) };
+          })
+        );
+        return;
       }
-      return;
-    }
-    if (panDragRef.current) {
-      setPanX(panDragRef.current.origPan + (e.clientX - panDragRef.current.startX));
-    }
+      if (panDragRef.current) {
+        setPanX(panDragRef.current.origPan + (pos.clientX - panDragRef.current.startX));
+      }
+    });
   };
 
   const handleStagePointerUp = () => {
     dragLineRef.current = null;
     panDragRef.current = null;
+    pendingPointerRef.current = null;
+    if (pointerRafRef.current) {
+      cancelAnimationFrame(pointerRafRef.current);
+      pointerRafRef.current = null;
+    }
   };
 
   const handleSaveLineup = async () => {
@@ -424,170 +905,200 @@ export const HeightCompareView: React.FC = () => {
   );
 
   return (
-    <div className="space-y-5 anim-fade-up">
+    <div className="space-y-5 pb-8">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-teal-600 dark:text-teal-400">
-            Studio Pengukuran
-          </p>
-          <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white">
-            Banding Tinggi
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Skala otomatis presisi lintas universe (maks. 10). Klik karakter untuk menggeser garis kepala/kaki.
+        <div className="space-y-1">
+          <AnimatedTitle text="Banding tinggi" accentColor="#0047FF" />
+          <p className="text-sm text-[#111318]/60 dark:text-white/60">
+            Skala otomatis presisi lintas universe (maks. 10). Klik karakter untuk menggeser garis kepala dan kaki.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={() => setAddOpen((v) => !v)}
             disabled={entries.length >= 10}
-            className="min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            className="min-h-[42px] px-4 rounded-md bg-[#0047FF] hover:opacity-90 text-white text-sm font-bold flex items-center gap-1.5 disabled:opacity-50"
           >
-            <Plus size={16} /> Tambah ({entries.length}/10)
-          </button>
-          <button
+            <motion.span
+              animate={{ rotate: addOpen ? 45 : 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="inline-flex"
+            >
+              <Plus size={16} />
+            </motion.span>{' '}
+            Tambah ({entries.length}/10)
+          </motion.button>
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={() => setShowSaveBar((v) => !v)}
-            className="min-h-[42px] px-3.5 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold flex items-center gap-1.5"
           >
             <Save size={15} /> Simpan
-          </button>
-          <button
-            onClick={handleDownloadPng}
-            className="min-h-[42px] px-3.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold flex items-center gap-1.5"
-          >
-            <Download size={15} /> Unduh PNG
-          </button>
+          </motion.button>
+          <ActionMorphButton
+            sound="none"
+            onAction={handleDownloadPng}
+            icon={<Download size={15} />}
+            label="Unduh PNG"
+            doneLabel="Diunduh!"
+            className="min-h-[42px] px-3.5 rounded-xl bg-[#111318] dark:bg-white text-white dark:text-[#111318] text-xs font-bold flex items-center gap-1.5"
+          />
         </div>
       </div>
 
       {/* Add Character Picker */}
-      {addOpen && (
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#171A24] border border-teal-300 dark:border-teal-800 space-y-2.5 anim-pop">
-          <div className="flex items-center justify-between text-sm font-bold">
-            <span>Pilih Karakter untuk Ditambahkan</span>
-            <button onClick={() => setAddOpen(false)} className="p-1">
-              <X size={16} />
-            </button>
-          </div>
-          {availableToAdd.length === 0 ? (
-            <p className="text-xs text-slate-500">Semua karakter sudah ada di panggung ukur.</p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {availableToAdd.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => {
-                    if (entries.length >= 10) return;
-                    setEntries((prev) => [
-                      ...prev,
-                      { characterId: c.id, headLine: 0.01, footLine: 0.99, flipX: false },
-                    ]);
-                  }}
-                  className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center gap-2 hover:bg-teal-100 dark:hover:bg-teal-900/40"
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-full"
-                    style={{ backgroundColor: c.themeColor }}
-                  />
-                  {c.name} ({c.heightCm ? `${c.heightCm} cm` : 'belum diisi'})
-                </button>
-              ))}
+      <AnimatePresence>
+        {addOpen && (
+          <motion.div
+            initial={isHemat ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={isHemat ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="p-4 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] space-y-2.5"
+          >
+            <div className="flex items-center justify-between text-sm font-bold text-[#111318] dark:text-white">
+              <span>Pilih karakter untuk ditambahkan</span>
+              <button onClick={() => setAddOpen(false)} className="p-1">
+                <X size={16} />
+              </button>
             </div>
-          )}
-        </div>
-      )}
+            {availableToAdd.length === 0 ? (
+              <p className="text-xs text-[#111318]/55 dark:text-white/55">Semua karakter sudah ada di panggung ukur.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {availableToAdd.map((c) => (
+                  <motion.button
+                    whileTap={isHemat ? undefined : { scale: 0.94 }}
+                    key={c.id}
+                    onClick={() => {
+                      if (entries.length >= 10) return;
+                      playPop();
+                      setEntries((prev) => [
+                        ...prev,
+                        { characterId: c.id, headLine: 0.01, footLine: 0.99, flipX: false },
+                      ]);
+                    }}
+                    className="px-3 py-2 rounded-md bg-white dark:bg-[#14161B] text-xs font-bold flex items-center gap-2 hover:bg-[#0047FF] hover:text-white transition-colors"
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full"
+                      style={{ backgroundColor: c.themeColor }}
+                    />
+                    {c.name} ({c.heightCm ? `${c.heightCm} cm` : 'belum diisi'})
+                  </motion.button>
+                ))}
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Save Lineup Bar */}
-      {showSaveBar && (
-        <div className="flex flex-wrap items-center gap-2 p-3.5 rounded-2xl bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800">
-          <input
-            value={lineupName}
-            onChange={(e) => setLineupName(e.target.value)}
-            placeholder="Nama susunan (mis. Tim Ekspedisi)…"
-            className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
-          />
-          <button
-            onClick={handleSaveLineup}
-            className="px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold"
+      <AnimatePresence>
+        {showSaveBar && (
+          <motion.div
+            initial={isHemat ? { opacity: 0 } : { opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={isHemat ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-wrap items-center gap-2 p-3.5 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129]"
           >
-            Simpan Susunan
-          </button>
-          {lineups.map((lu) => (
-            <div
-              key={lu.id}
-              className="flex items-center gap-1 bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-lg text-xs border border-slate-200 dark:border-slate-700"
-            >
-              <button
-                onClick={() => {
-                  setEntries(lu.entries);
-                  setBackdrop(lu.backdrop);
-                  setShowAvgHuman(lu.showAverageHuman);
-                  setShowDoor(lu.showDoor);
-                  setShowMyHeight(lu.showMyHeight);
-                  setUnit(lu.unit);
-                  pushToast({ text: `Susunan "${lu.name}" dimuat.`, kind: 'info' });
-                }}
-                className="font-semibold hover:underline"
+            <input
+              value={lineupName}
+              onChange={(e) => setLineupName(e.target.value)}
+              placeholder="Nama susunan (mis. Tim Ekspedisi)…"
+              className="input-glow flex-1 min-w-[200px] px-3 py-2 rounded-md bg-white dark:bg-[#14161B] text-sm text-[#111318] dark:text-white"
+            />
+            <ActionMorphButton
+              sound="none"
+              onAction={handleSaveLineup}
+              icon={<Save size={14} />}
+              label="Simpan susunan"
+              doneLabel="Tersimpan!"
+              className="px-4 py-2 rounded-xl bg-[#2BB673] text-white text-xs font-bold"
+            />
+            {lineups.map((lu) => (
+              <div
+                key={lu.id}
+                className="flex items-center gap-1 bg-white dark:bg-[#14161B] px-2.5 py-1.5 rounded-md text-xs"
               >
-                {lu.name}
-              </button>
-              <button
-                onClick={() => deleteLineup(lu.id)}
-                className="text-rose-500 ml-1"
-                aria-label="Hapus susunan"
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+                <button
+                  onClick={() => {
+                    setEntries(lu.entries);
+                    setBackdrop(lu.backdrop);
+                    setShowAvgHuman(lu.showAverageHuman);
+                    setShowDoor(lu.showDoor);
+                    setShowMyHeight(lu.showMyHeight);
+                    setUnit(lu.unit);
+                    pushToast({ text: `Susunan "${lu.name}" dimuat.`, kind: 'info' });
+                  }}
+                  className="font-bold hover:underline"
+                >
+                  {lu.name}
+                </button>
+                <button
+                  onClick={() => deleteLineup(lu.id)}
+                  className="text-rose-500 ml-1"
+                  aria-label="Hapus susunan"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Studio Controls Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800">
-        <select
-          value={backdrop}
-          onChange={(e) => setBackdrop(e.target.value as HeightLineup['backdrop'])}
-          className="min-h-[38px] px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+      <div className="flex flex-wrap items-center gap-2 py-2.5 border-y border-[#111318]/10 dark:border-white/10">
+        <button
+          type="button"
+          onClick={() => {
+            playClick();
+            setBackdropSheetOpen(true);
+          }}
+          className="min-h-[38px] px-3 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold text-[#111318] dark:text-white inline-flex items-center gap-1.5"
         >
-          {Object.entries(BACKDROPS).map(([k, v]) => (
-            <option key={k} value={k}>
-              Latar: {v.label}
-            </option>
-          ))}
-        </select>
+          <span>Latar: {BACKDROPS[backdrop].label}</span>
+          <ChevronDown size={14} className="opacity-65" />
+        </button>
 
-        <select
-          value={unit}
-          onChange={(e) => setUnit(e.target.value as 'cm' | 'ft' | 'both')}
-          className="min-h-[38px] px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+        <button
+          type="button"
+          onClick={() => {
+            playClick();
+            setUnitSheetOpen(true);
+          }}
+          className="min-h-[38px] px-3 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold text-[#111318] dark:text-white inline-flex items-center gap-1.5"
         >
-          <option value="both">cm & kaki/inci</option>
-          <option value="cm">Hanya cm</option>
-          <option value="ft">Hanya kaki/inci</option>
-        </select>
+          <span>
+            {unit === 'both' ? 'cm & kaki/inci' : unit === 'cm' ? 'Hanya cm' : 'Hanya kaki/inci'}
+          </span>
+          <ChevronDown size={14} className="opacity-65" />
+        </button>
 
         <button
           onClick={() => setShowAvgHuman((v) => !v)}
-          className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold transition-colors ${
-            showAvgHuman ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+          className={`min-h-[38px] px-3 rounded-md text-xs font-bold transition-colors ${
+            showAvgHuman ? 'bg-[#0047FF] text-white' : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318]/75 dark:text-white/75'
           }`}
         >
           Manusia (170)
         </button>
         <button
           onClick={() => setShowDoor((v) => !v)}
-          className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold transition-colors ${
-            showDoor ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+          className={`min-h-[38px] px-3 rounded-md text-xs font-bold transition-colors ${
+            showDoor ? 'bg-[#0047FF] text-white' : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318]/75 dark:text-white/75'
           }`}
         >
           Pintu (200)
         </button>
         <button
           onClick={() => setShowMyHeight((v) => !v)}
-          className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold transition-colors ${
-            showMyHeight ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+          className={`min-h-[38px] px-3 rounded-md text-xs font-bold transition-colors ${
+            showMyHeight ? 'bg-[#0047FF] text-white' : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318]/75 dark:text-white/75'
           }`}
         >
           Tinggiku
@@ -599,7 +1110,7 @@ export const HeightCompareView: React.FC = () => {
             max={250}
             value={settings.userHeightCm}
             onChange={(e) => updateSettings({ userHeightCm: Number(e.target.value) || 168 })}
-            className="w-16 min-h-[38px] px-2 rounded-xl bg-slate-100 dark:bg-slate-800 font-mono text-xs font-bold text-center"
+            className="w-16 min-h-[38px] px-2 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] font-mono text-xs font-bold text-center tabular-nums"
             aria-label="Tinggiku dalam cm"
           />
         )}
@@ -607,8 +1118,8 @@ export const HeightCompareView: React.FC = () => {
         <div className="ml-auto flex items-center gap-1">
           <button
             onClick={() => setPanMode((v) => !v)}
-            className={`min-h-[38px] min-w-[38px] rounded-xl flex items-center justify-center ${
-              panMode ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900' : 'bg-slate-100 dark:bg-slate-800'
+            className={`min-h-[38px] min-w-[38px] rounded-md flex items-center justify-center ${
+              panMode ? 'bg-[#111318] dark:bg-white text-white dark:text-[#111318]' : 'bg-[#EEF1F5] dark:bg-[#1E2129]'
             }`}
             title="Mode geser kanvas"
             aria-label="Mode geser kanvas"
@@ -616,18 +1127,27 @@ export const HeightCompareView: React.FC = () => {
             <Move size={15} />
           </button>
           <button
-            onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
-            className="min-h-[38px] min-w-[38px] rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
+            onClick={handleFitToScreen}
+            className="min-h-[38px] px-2.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] hover:bg-[#0047FF] hover:text-white transition-colors text-xs font-bold flex items-center gap-1"
+            title="Pas layar"
+            aria-label="Pas layar"
+          >
+            <Maximize2 size={13} />
+            <span className="hidden sm:inline">Pas layar</span>
+          </button>
+          <button
+            onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.1).toFixed(2))))}
+            className="min-h-[38px] min-w-[38px] rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] flex items-center justify-center"
             aria-label="Perkecil"
           >
             <ZoomOut size={15} />
           </button>
-          <span className="font-mono text-xs font-semibold w-11 text-center tabular-nums">
+          <span className="font-mono text-xs font-bold w-11 text-center tabular-nums">
             {Math.round(zoom * 100)}%
           </span>
           <button
             onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
-            className="min-h-[38px] min-w-[38px] rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
+            className="min-h-[38px] min-w-[38px] rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] flex items-center justify-center"
             aria-label="Perbesar"
           >
             <ZoomIn size={15} />
@@ -638,6 +1158,7 @@ export const HeightCompareView: React.FC = () => {
       {/* Main Measurement Canvas */}
       <div
         ref={stageRef}
+        data-no-ptr={panMode ? 'true' : undefined}
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerLeave={handleStagePointerUp}
@@ -646,8 +1167,8 @@ export const HeightCompareView: React.FC = () => {
             panDragRef.current = { startX: e.clientX, origPan: panX };
           }
         }}
-        className={`relative rounded-3xl overflow-x-auto overflow-y-hidden border border-slate-200/80 dark:border-slate-800 select-none ${
-          panMode ? 'cursor-grab active:cursor-grabbing' : ''
+        className={`relative rounded-lg overflow-x-auto overflow-y-hidden overscroll-x-contain border border-[#111318]/10 dark:border-white/10 select-none ${
+          panMode ? 'cursor-grab active:cursor-grabbing touch-none' : 'touch-pan-x touch-pan-y'
         }`}
         style={{
           background: bd.bg,
@@ -656,7 +1177,7 @@ export const HeightCompareView: React.FC = () => {
         }}
       >
         {/* Horizontal Ruler Grid */}
-        {rulerMarks.map((cm) => {
+        {rulerMarks.map((cm, idx) => {
           const bottomPx = floorOffsetPx + cm * pxPerCm;
           if (bottomPx > stageHeightPx + 10) return null;
           return (
@@ -665,8 +1186,11 @@ export const HeightCompareView: React.FC = () => {
               className="absolute left-0 right-0 pointer-events-none flex items-end"
               style={{ bottom: `${bottomPx}px` }}
             >
-              <div
-                className="w-full"
+              <motion.div
+                className="w-full origin-left"
+                initial={false}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 0.14 }}
                 style={{
                   borderBottom: cm === 0 ? `2px solid ${bd.fg}` : `1px dashed ${bd.grid}`,
                 }}
@@ -689,317 +1213,306 @@ export const HeightCompareView: React.FC = () => {
             className="absolute left-0 right-0 pointer-events-none z-20"
             style={{ bottom: `${floorOffsetPx + settings.userHeightCm * pxPerCm}px` }}
           >
-            <div className="w-full border-t-2 border-dashed border-teal-500" />
-            <span className="absolute right-3 -top-5 px-2 py-0.5 rounded bg-teal-600 text-white text-[10px] font-bold font-mono">
-              Tinggiku · {settings.userHeightCm} cm
+            <div className="w-full border-t-2 border-dashed border-[#0047FF]" />
+            <span className="absolute right-3 -top-5 px-2 py-0.5 rounded bg-[#0047FF] text-white text-[10px] font-bold font-mono tabular-nums">
+              Tinggiku {settings.userHeightCm} cm
             </span>
           </div>
         )}
 
         {/* Standing lineup row */}
         <div
-          className="absolute inset-x-0 bottom-0 flex items-end gap-5 sm:gap-8 px-16 sm:px-24"
+          className="absolute left-0 bottom-0 flex items-end justify-center gap-1.5 sm:gap-6 pl-8 pr-2 sm:px-14"
           style={{
             height: `${stageHeightPx}px`,
             transform: `translateX(${panX}px)`,
-            minWidth: 'max-content',
+            minWidth: '100%',
+            width: 'max-content',
           }}
         >
           {/* Door reference */}
           {showDoor && (
-            <div className="relative flex flex-col items-center shrink-0" style={{ paddingBottom: `${floorOffsetPx}px` }}>
+            <div className="relative flex flex-col items-center shrink-0" style={{ height: `${stageHeightPx}px` }}>
               <div
-                className="border-2 border-amber-800/60 bg-amber-900/10 rounded-t-md relative"
+                className="absolute left-1/2 -translate-x-1/2 border-2 border-amber-800/60 bg-amber-900/10 rounded-t-md"
                 style={{
+                  bottom: `${floorOffsetPx}px`,
                   height: `${200 * pxPerCm}px`,
-                  width: `${Math.max(46, 86 * pxPerCm)}px`,
+                  width: `${Math.max(28, 78 * pxPerCm)}px`,
                 }}
               >
-                <div className="w-2 h-2 rounded-full bg-amber-800/70 absolute right-2 top-1/2" />
+                <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-amber-800/70 absolute right-1.5 sm:right-2 top-1/2" />
               </div>
-              <span className="absolute bottom-4 text-[11px] font-semibold opacity-75 whitespace-nowrap">
-                Pintu 200 cm
-              </span>
+              <div
+                className="absolute bottom-2 inset-x-0 h-[36px] flex flex-col items-center justify-center text-center pointer-events-none"
+                style={{ minWidth: '58px' }}
+              >
+                <div className="text-[11px] font-display font-bold leading-tight whitespace-nowrap opacity-85">
+                  Pintu
+                </div>
+                <div className="text-[10px] font-mono leading-tight opacity-65 whitespace-nowrap tabular-nums">
+                  200 cm
+                </div>
+              </div>
             </div>
           )}
 
           {/* Average human reference */}
           {showAvgHuman && (
-            <div className="relative flex flex-col items-center shrink-0" style={{ paddingBottom: `${floorOffsetPx}px` }}>
+            <div className="relative flex flex-col items-center shrink-0" style={{ height: `${stageHeightPx}px`, width: `${Math.max(46, 52 * pxPerCm)}px` }}>
               <div
-                className="flex flex-col items-center opacity-35"
-                style={{ height: `${170 * pxPerCm}px`, width: `${Math.max(36, 54 * pxPerCm)}px` }}
+                className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center opacity-35"
+                style={{
+                  bottom: `${floorOffsetPx}px`,
+                  height: `${170 * pxPerCm}px`,
+                  width: `${Math.max(22, 48 * pxPerCm)}px`,
+                }}
               >
                 <div className="rounded-full bg-current" style={{ width: '40%', height: '14%' }} />
                 <div className="rounded-t-xl bg-current mt-1" style={{ width: '68%', height: '42%' }} />
-                <div className="flex gap-1.5 w-[58%] h-[44%]">
+                <div className="flex gap-1 w-[58%] h-[44%]">
                   <div className="flex-1 bg-current rounded-b-md" />
                   <div className="flex-1 bg-current rounded-b-md" />
                 </div>
               </div>
-              <span className="absolute bottom-4 text-[11px] font-semibold opacity-75 whitespace-nowrap">
-                Rata-rata 170 cm
-              </span>
+              <div className="absolute bottom-2 inset-x-0 h-[36px] flex flex-col items-center justify-center text-center pointer-events-none">
+                <div className="text-[11px] font-display font-bold leading-tight whitespace-nowrap opacity-85">
+                  Manusia
+                </div>
+                <div className="text-[10px] font-mono leading-tight opacity-65 whitespace-nowrap tabular-nums">
+                  170 cm
+                </div>
+              </div>
             </div>
           )}
 
           {/* Characters */}
-          {resolved.map(({ entry, char, trimmed }) => {
-            const hasHeight = Boolean(char.heightCm);
+          <AnimatePresence>
+          {resolved.map(({ entry, char, trimmed }, idx) => {
             const cm = char.heightCm || 170;
-            const bodySpan = Math.max(0.15, entry.footLine - entry.headLine);
+            const bodySpan = getSafeBodySpan(entry.headLine, entry.footLine);
             const targetBodyPx = cm * pxPerCm;
-            const renderedH = targetBodyPx / bodySpan;
+            const maxAllowedH = usableHeightPx * 1.38 * Math.max(1, zoom);
+            const renderedH = Math.min(maxAllowedH, targetBodyPx / bodySpan);
             const bottomOffset = floorOffsetPx - renderedH * (1 - entry.footLine);
-            const isActive = activeEditId === char.id;
+            const slotWidth = getCharSlotWidth(cm, entry.headLine, entry.footLine, trimmed, zoom);
 
             return (
-              <div
+              <HeightStageCharSlot
                 key={char.id}
-                className="relative flex flex-col items-center shrink-0 group"
-                style={{
-                  width: `${Math.max(88, Math.min(180, renderedH * 0.56))}px`,
-                  height: `${stageHeightPx}px`,
-                }}
-                onClick={() => !panMode && setActiveEditId(isActive ? null : char.id)}
-              >
-                {/* True height indicator line at top of head */}
-                <div
-                  className="absolute inset-x-0 border-t-2 border-dotted pointer-events-none z-10"
-                  style={{
-                    bottom: `${floorOffsetPx + targetBodyPx}px`,
-                    borderColor: char.themeColor,
-                  }}
-                >
-                  <span
-                    className="absolute left-1/2 -translate-x-1/2 -top-5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-white whitespace-nowrap shadow-sm"
-                    style={{ backgroundColor: char.themeColor }}
-                  >
-                    {hasHeight ? `${char.heightCm} cm` : 'Isi tinggi!'}
-                  </span>
-                </div>
-
-                {/* Artwork container positioned so footLine rests EXACTLY on floor line */}
-                <div
-                  className="absolute left-1/2 -translate-x-1/2 cursor-pointer"
-                  style={{
-                    bottom: `${bottomOffset}px`,
-                    height: `${renderedH}px`,
-                    width: trimmed ? `${renderedH * (trimmed.width / trimmed.height)}px` : '70px',
-                    maxWidth: '280px',
-                  }}
-                >
-                  {char.fullBodyUrl ? (
-                    <img
-                      src={trimmed?.dataUrl || char.fullBodyUrl}
-                      alt={char.name}
-                      draggable={false}
-                      className="w-full h-full object-contain pointer-events-none"
-                      style={{
-                        transform: entry.flipX ? 'scaleX(-1)' : undefined,
-                        filter: isActive ? `drop-shadow(0 0 6px ${hexWithAlpha(char.themeColor, 0.7)})` : undefined,
-                      }}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-end opacity-65 text-slate-500">
-                      <UserRound size={Math.max(40, renderedH * 0.6)} strokeWidth={1.3} />
-                    </div>
-                  )}
-
-                  {/* Draggable Head Line & Foot Line when active */}
-                  {isActive && (
-                    <>
-                      <div
-                        className="absolute left-[-16px] right-[-16px] h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
-                        style={{ top: `${entry.headLine * 100}%` }}
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          dragLineRef.current = {
-                            charId: char.id,
-                            line: 'head',
-                            startY: e.clientY,
-                            startVal: entry.headLine,
-                            renderedH,
-                          };
-                        }}
-                      >
-                        <div className="w-full border-t-2 border-rose-500" />
-                        <span className="absolute -right-12 px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold whitespace-nowrap">
-                          Kepala
-                        </span>
-                      </div>
-
-                      <div
-                        className="absolute left-[-16px] right-[-16px] h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
-                        style={{ top: `${entry.footLine * 100}%` }}
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          dragLineRef.current = {
-                            charId: char.id,
-                            line: 'foot',
-                            startY: e.clientY,
-                            startVal: entry.footLine,
-                            renderedH,
-                          };
-                        }}
-                      >
-                        <div className="w-full border-t-2 border-blue-500" />
-                        <span className="absolute -right-10 px-1.5 py-0.5 rounded bg-blue-500 text-white text-[9px] font-bold whitespace-nowrap">
-                          Kaki
-                        </span>
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                {/* Label under floor */}
-                <div className="absolute bottom-2 inset-x-0 text-center pointer-events-none">
-                  <div className="text-xs font-display font-bold truncate px-1">{char.name.split(' ')[0]}</div>
-                  <div className="text-[10px] font-mono opacity-75">
-                    {hasHeight ? (
-                      <>
-                        {unit !== 'ft' && `${char.heightCm}cm`}
-                        {unit === 'both' && ' · '}
-                        {unit !== 'cm' && cmToFeetInches(char.heightCm!)}
-                      </>
-                    ) : (
-                      '?'
-                    )}
-                  </div>
-                </div>
-              </div>
+                char={char}
+                entry={entry}
+                trimmed={trimmed}
+                idx={idx}
+                isActive={activeEditId === char.id}
+                isHemat={isHemat}
+                panMode={panMode}
+                unit={unit}
+                stageHeightPx={stageHeightPx}
+                floorOffsetPx={floorOffsetPx}
+                slotWidth={slotWidth}
+                renderedH={renderedH}
+                targetBodyPx={targetBodyPx}
+                bottomOffset={bottomOffset}
+                onToggleActive={toggleActiveEdit}
+                onStartLineDrag={startLineDrag}
+              />
             );
           })}
+          </AnimatePresence>
         </div>
       </div>
 
       {/* Difference Summary */}
       {diffs && (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] text-sm">
           <div>
             Tertinggi: <strong>{diffs.tallest.char.name}</strong> ({diffs.tallest.char.heightCm} cm)
-            <span className="mx-2 text-slate-300">·</span>
+            <span className="mx-2 text-[#111318]/25 dark:text-white/25">/</span>
             Terpendek: <strong>{diffs.shortest.char.name}</strong> ({diffs.shortest.char.heightCm} cm)
           </div>
-          <div className="font-mono font-bold text-teal-600 dark:text-teal-400 tabular-nums">
+          <div className="font-bold text-[#0047FF] dark:text-[#5B8CFF] tabular-nums">
             Selisih: {diffs.gap} cm ({cmToFeetInches(diffs.gap)})
           </div>
         </div>
       )}
 
       {/* Per-character Calibration & Order Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {resolved.map(({ entry, char }, idx) => {
-          const isAct = activeEditId === char.id;
-          return (
-            <div
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <AnimatePresence>
+          {resolved.map(({ entry, char }, idx) => (
+            <HeightCalibrationCard
               key={char.id}
-              className={`p-3.5 rounded-2xl bg-white dark:bg-[#171A24] border space-y-2.5 ${
-                isAct ? 'border-teal-500 ring-2 ring-teal-500/20' : 'border-slate-200/80 dark:border-slate-800'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  onClick={() => setActiveEditId(isAct ? null : char.id)}
-                  className="font-display font-bold text-sm text-left truncate flex items-center gap-2"
-                >
-                  <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: char.themeColor }} />
-                  {char.name}
-                </button>
-                <div className="flex items-center gap-0.5">
-                  <button
-                    onClick={() => moveEntry(idx, -1)}
-                    disabled={idx === 0}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
-                    aria-label="Geser kiri"
-                  >
-                    <ChevronLeft size={14} />
-                  </button>
-                  <button
-                    onClick={() => moveEntry(idx, 1)}
-                    disabled={idx === resolved.length - 1}
-                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
-                    aria-label="Geser kanan"
-                  >
-                    <ChevronRight size={14} />
-                  </button>
-                  <button
-                    onClick={() => updateEntry(char.id, { flipX: !entry.flipX })}
-                    className={`p-1.5 rounded-lg ${entry.flipX ? 'bg-teal-100 dark:bg-teal-900/50 text-teal-600' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}
-                    title="Balik arah"
-                    aria-label="Balik arah"
-                  >
-                    <FlipHorizontal2 size={14} />
-                  </button>
-                  <button
-                    onClick={() => setEntries((prev) => prev.filter((e) => e.characterId !== char.id))}
-                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                    aria-label="Keluarkan"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-
-              {!char.heightCm ? (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    placeholder="Isi tinggi (cm)…"
-                    value={heightInputMap[char.id] || ''}
-                    onChange={(e) => setHeightInputMap((p) => ({ ...p, [char.id]: e.target.value }))}
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700 text-xs font-mono"
-                  />
-                  <button
-                    onClick={async () => {
-                      const val = Number(heightInputMap[char.id]);
-                      if (!val) return;
-                      await saveCharacter({ ...char, heightCm: val });
-                      pushToast({ text: `Tinggi ${char.name} diatur ${val} cm.`, kind: 'success' });
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-semibold"
-                  >
-                    Simpan
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <label className="space-y-0.5">
-                    <span>Garis Kepala: {Math.round(entry.headLine * 100)}%</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={60}
-                      value={Math.round(entry.headLine * 100)}
-                      onChange={(e) => {
-                        const v = Number(e.target.value) / 100;
-                        updateEntry(char.id, { headLine: Math.min(v, entry.footLine - 0.15) });
-                      }}
-                      className="w-full accent-rose-500"
-                    />
-                  </label>
-                  <label className="space-y-0.5">
-                    <span>Garis Kaki: {Math.round(entry.footLine * 100)}%</span>
-                    <input
-                      type="range"
-                      min={40}
-                      max={100}
-                      value={Math.round(entry.footLine * 100)}
-                      onChange={(e) => {
-                        const v = Number(e.target.value) / 100;
-                        updateEntry(char.id, { footLine: Math.max(v, entry.headLine + 0.15) });
-                      }}
-                      className="w-full accent-blue-500"
-                    />
-                  </label>
-                </div>
-              )}
-            </div>
-          );
-        })}
+              char={char}
+              entry={entry}
+              idx={idx}
+              total={resolved.length}
+              isActive={activeEditId === char.id}
+              isHemat={isHemat}
+              heightDraft={heightInputMap[char.id] || ''}
+              onToggleActive={toggleActiveEdit}
+              onMove={moveEntry}
+              onUpdateEntry={updateEntry}
+              onRemove={removeEntry}
+              onHeightDraftChange={handleHeightDraftChange}
+              onSaveHeight={handleQuickSaveHeight}
+            />
+          ))}
+        </AnimatePresence>
       </div>
+
+      {/* Themed Bottom Sheet: Unit Picker (replaces native OS select) */}
+      <Portal>
+        <AnimatePresence>
+          {unitSheetOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={() => setUnitSheetOpen(false)}
+            className="fixed inset-0 z-[66] bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              drag={isHemat ? false : 'y'}
+              dragConstraints={{ top: 0, bottom: 0 }}
+              dragElastic={{ top: 0.04, bottom: 0.45 }}
+              onDragEnd={(_, info) => {
+                if (info.offset.y > 80 || info.velocity.y > 360) {
+                  setUnitSheetOpen(false);
+                }
+              }}
+              initial={isHemat ? { opacity: 0 } : { y: '100%' }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={isHemat ? { opacity: 0 } : { y: '100%' }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#181B23] border-t sm:border border-[#111318]/12 dark:border-white/14 shadow-2xl p-5 pb-safe space-y-3 touch-pan-x"
+            >
+              <div className="w-10 h-1.5 rounded-full bg-[#111318]/20 dark:bg-white/25 mx-auto sm:hidden cursor-grab" />
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-bold text-lg text-[#111318] dark:text-white">
+                  Satuan penggaris
+                </h3>
+                <button
+                  onClick={() => setUnitSheetOpen(false)}
+                  className="p-2 rounded-lg hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129]"
+                  aria-label="Tutup"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {([
+                  ['both', 'cm & kaki/inci', 'Tampilkan kedua satuan berdampingan'],
+                  ['cm', 'Hanya cm', 'Sentimeter saja (lebih ringkas)'],
+                  ['ft', 'Hanya kaki/inci', 'Standar kaki & inci (ft/in)'],
+                ] as const).map(([val, lbl, desc]) => {
+                  const act = unit === val;
+                  return (
+                    <button
+                      key={val}
+                      onClick={() => {
+                        playPop();
+                        setUnit(val);
+                        setUnitSheetOpen(false);
+                      }}
+                      className={`w-full px-4 py-3 rounded-xl text-left flex items-center justify-between gap-3 transition-colors ${
+                        act
+                          ? 'bg-[#0047FF] text-white'
+                          : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white'
+                      }`}
+                    >
+                      <div>
+                        <div className="text-sm font-bold">{lbl}</div>
+                        <div className={`text-xs ${act ? 'text-white/80' : 'opacity-60'}`}>{desc}</div>
+                      </div>
+                      {act && <Check size={18} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
+
+      {/* Themed Bottom Sheet: Backdrop Picker */}
+      <Portal>
+        <AnimatePresence>
+          {backdropSheetOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setBackdropSheetOpen(false)}
+              className="fixed inset-0 z-[66] bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            >
+              <motion.div
+                drag={isHemat ? false : 'y'}
+                dragConstraints={{ top: 0, bottom: 0 }}
+                dragElastic={{ top: 0.04, bottom: 0.45 }}
+                onDragEnd={(_, info) => {
+                  if (info.offset.y > 80 || info.velocity.y > 360) {
+                    setBackdropSheetOpen(false);
+                  }
+                }}
+                initial={isHemat ? { opacity: 0 } : { y: '100%' }}
+                animate={{ y: 0, opacity: 1 }}
+                exit={isHemat ? { opacity: 0 } : { y: '100%' }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#181B23] border-t sm:border border-[#111318]/12 dark:border-white/14 shadow-2xl p-5 pb-safe space-y-3 touch-pan-x"
+              >
+                <div className="w-10 h-1.5 rounded-full bg-[#111318]/20 dark:bg-white/25 mx-auto sm:hidden cursor-grab" />
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display font-bold text-lg text-[#111318] dark:text-white">
+                    Latar panggung ukur
+                  </h3>
+                  <button
+                    onClick={() => setBackdropSheetOpen(false)}
+                    className="p-2 rounded-lg hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129]"
+                    aria-label="Tutup"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {(Object.entries(BACKDROPS) as [HeightLineup['backdrop'], (typeof BACKDROPS)['grid']][]).map(
+                    ([key, meta]) => {
+                      const act = backdrop === key;
+                      return (
+                        <button
+                          key={key}
+                          onClick={() => {
+                            playPop();
+                            setBackdrop(key);
+                            setBackdropSheetOpen(false);
+                          }}
+                          className={`w-full px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-left transition-colors ${
+                            act
+                              ? 'bg-[#0047FF] text-white'
+                              : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white'
+                          }`}
+                        >
+                          <span
+                            className="w-9 h-7 rounded-md border border-black/15 shrink-0"
+                            style={{ background: meta.bg }}
+                          />
+                          <span className="flex-1 text-sm font-bold">{meta.label}</span>
+                          {act && <Check size={17} />}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
     </div>
   );
 };

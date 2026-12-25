@@ -1,4 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   clearStore,
   deleteOne,
@@ -8,6 +9,8 @@ import {
   setKV,
   uid,
 } from '../lib/db';
+import { setSoundEnabled } from '../lib/sound';
+import { setFrameLoopTargetFps } from '../lib/frameLoop';
 import {
   SEED_ACTIVITIES,
   SEED_CHARACTERS,
@@ -42,16 +45,50 @@ export interface ToastMessage {
   kind?: 'info' | 'success' | 'warning' | 'error';
   undoLabel?: string;
   onUndo?: () => void;
+  updatedAt?: number;
+}
+
+export interface RectBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface ThemeWashState {
+  key: number;
+  color: string;
+  origin?: { x: number; y: number };
+}
+
+export interface CharFlightState {
+  key: number;
+  charId: string;
+  src: string;
+  accent: string;
+  from: RectBox;
+  to: RectBox | null;
+  mode: 'open' | 'close';
 }
 
 interface AppContextValue {
   ready: boolean;
   activeMenu: MenuId;
+  navDirection: 1 | -1;
+  vtActive: boolean;
   setActiveMenu: (menu: MenuId) => void;
   selectedFandomId: string | null; // null = portal selection screen, 'all' = semua universe, 'original' = orisinal, or fandom.id
   setSelectedFandomId: (id: string | null) => void;
   selectedCharId: string | null;
-  openCharacter: (id: string) => void;
+  quickPreviewCharId: string | null;
+  openQuickPreview: (id: string) => void;
+  closeQuickPreview: () => void;
+  charOriginRect: RectBox | null;
+  themeWash: ThemeWashState | null;
+  triggerThemeWash: (color: string, origin?: { x: number; y: number }) => void;
+  charFlight: CharFlightState | null;
+  clearCharFlight: (key: number) => void;
+  openCharacter: (id: string, originRect?: RectBox | null) => void;
   closeCharacter: () => void;
   editingCharId: string | null;
   startEditCharacter: (id: string | null, prefill?: Partial<Character>) => void;
@@ -85,6 +122,7 @@ interface AppContextValue {
   toasts: ToastMessage[];
   pushToast: (msg: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
+  clearToasts: () => void;
 
   // Character mutations
   saveCharacter: (char: Character, isNew?: boolean) => Promise<void>;
@@ -141,8 +179,21 @@ const AppContext = createContext<AppContextValue | null>(null);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [ready, setReady] = useState(false);
   const [activeMenu, setActiveMenu] = useState<MenuId>('beranda');
-  const [selectedFandomId, setSelectedFandomId] = useState<string | null>(null);
+  const [navDirection, setNavDirection] = useState<1 | -1>(1);
+  const [vtActive, setVtActive] = useState(false);
+  const [selectedFandomId, setSelectedFandomIdState] = useState<string | null>(null);
   const [selectedCharId, setSelectedCharId] = useState<string | null>(null);
+  const [quickPreviewCharId, setQuickPreviewCharId] = useState<string | null>(null);
+  const [charOriginRect, setCharOriginRect] = useState<RectBox | null>(null);
+  const [themeWash, setThemeWash] = useState<ThemeWashState | null>(null);
+  const [charFlight, setCharFlight] = useState<CharFlightState | null>(null);
+  const savedScrollYRef = useRef<number>(0);
+  const scrollPositionsRef = useRef<Record<string, number>>({});
+  const lastOriginRectsRef = useRef<Record<string, RectBox>>({});
+  const washTimerRef = useRef<number | null>(null);
+  const washKeyRef = useRef(0);
+  const flightKeyRef = useRef(0);
+  const vtSupportedRef = useRef<boolean>(false);
   const [editingCharId, setEditingCharId] = useState<string | null>(null);
   const [wizardPrefill, setWizardPrefill] = useState<Partial<Character> | null>(null);
   const [heightPreloadIds, setHeightPreloadIds] = useState<string[]>([]);
@@ -161,19 +212,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [drafts, setDrafts] = useState<CharacterDraft[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
 
-  const pushToast = useCallback((msg: Omit<ToastMessage, 'id'>) => {
-    const id = uid('toast');
-    setToasts((prev) => [...prev.slice(-3), { ...msg, id }]);
-    const duration = msg.onUndo ? 6000 : 3200;
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, duration);
+  const clearToasts = useCallback(() => {
+    toastTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    toastTimersRef.current.clear();
+    setToasts([]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      toastTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+      toastTimersRef.current.clear();
+    };
   }, []);
 
   const dismissToast = useCallback((id: string) => {
+    const existingTimer = toastTimersRef.current.get(id);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const pushToast = useCallback(
+    (msg: Omit<ToastMessage, 'id'>) => {
+      const normalizedText = msg.text.trim();
+      const normalizedKind = msg.kind || 'info';
+      const now = Date.now();
+      let targetId = '';
+
+      setToasts((prev) => {
+        const match = prev.find(
+          (t) => t.text.trim() === normalizedText && (t.kind || 'info') === normalizedKind
+        );
+        if (match) {
+          targetId = match.id;
+          return prev.map((t) =>
+            t.id === match.id ? { ...match, ...msg, updatedAt: now } : t
+          );
+        }
+        targetId = uid('toast');
+        const nextList = [...prev, { ...msg, id: targetId, updatedAt: now }];
+        if (nextList.length > 3) {
+          const evicted = nextList.slice(0, nextList.length - 3);
+          evicted.forEach((ev) => {
+            const tm = toastTimersRef.current.get(ev.id);
+            if (tm !== undefined) {
+              window.clearTimeout(tm);
+              toastTimersRef.current.delete(ev.id);
+            }
+          });
+          return nextList.slice(-3);
+        }
+        return nextList;
+      });
+
+      if (targetId) {
+        const oldTimer = toastTimersRef.current.get(targetId);
+        if (oldTimer !== undefined) {
+          window.clearTimeout(oldTimer);
+        }
+        const timerId = window.setTimeout(() => {
+          toastTimersRef.current.delete(targetId);
+          setToasts((prev) => prev.filter((t) => t.id !== targetId));
+        }, 3000);
+        toastTimersRef.current.set(targetId, timerId);
+      }
+    },
+    []
+  );
 
   // Load IndexedDB on boot and seed initial 3 original characters if empty
   useEffect(() => {
@@ -215,7 +324,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             await putOne('fandoms', SEED_FANDOMS[0]);
           }
           setFandoms([...loadedFandoms].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.order - b.order));
-          setAllCharacters(db.characters);
+          setAllCharacters(
+            db.characters.map((c) => ({
+              ...c,
+              isFavorite: Boolean(c.isFavorite),
+              favoriteOrder: typeof c.favoriteOrder === 'number' ? c.favoriteOrder : 99,
+            }))
+          );
           setRelationships(db.relationships);
           setFolders(db.folders);
           setTemplates(db.templates.length ? db.templates : SEED_TEMPLATES);
@@ -264,7 +379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Sync dark mode & animation preference on <html>
+  // Sync dark mode, animation preference & speed on <html>
   useEffect(() => {
     const root = document.documentElement;
     const apply = () => {
@@ -273,6 +388,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (settings.themeMode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       root.classList.toggle('dark', wantsDark);
       root.classList.toggle('no-anim', !settings.animationsEnabled);
+      root.classList.toggle('fps-30', settings.targetFps === 30);
+      const speed = settings.motionSpeed || 'normal';
+      root.classList.remove('speed-cepat', 'speed-normal', 'speed-santai');
+      root.classList.add(`speed-${speed}`);
+      const mult = speed === 'cepat' ? '0.6' : speed === 'santai' ? '1.55' : '1';
+      root.style.setProperty('--kk-speed', mult);
+      setFrameLoopTargetFps(settings.targetFps === 30 ? 30 : 60);
+      setSoundEnabled(settings.soundEnabled !== false);
     };
     apply();
     if (settings.themeMode === 'system') {
@@ -280,7 +403,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       mq.addEventListener('change', apply);
       return () => mq.removeEventListener('change', apply);
     }
-  }, [settings.themeMode, settings.animationsEnabled]);
+  }, [settings.themeMode, settings.animationsEnabled, settings.motionSpeed, settings.soundEnabled, settings.targetFps]);
 
   // Global Cmd/Ctrl+K shortcut for search
   useEffect(() => {
@@ -293,6 +416,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  const allCharactersRef = useRef<Character[]>(allCharacters);
+  allCharactersRef.current = allCharacters;
 
   const characters = useMemo(
     () => allCharacters.filter((c) => !c.deletedAt),
@@ -312,7 +438,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       characterId,
       createdAt: new Date().toISOString(),
     };
-    setActivities((prev) => [item, ...prev].slice(0, 60));
+    setActivities((prev) => {
+      const cleaned =
+        kind === 'favorite' && characterId
+          ? prev.filter((a) => !(a.kind === 'favorite' && a.characterId === characterId))
+          : prev;
+      return [item, ...cleaned].slice(0, 60);
+    });
     await putOne('activities', item);
   }, []);
 
@@ -326,14 +458,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const saveCharacter = useCallback(
     async (char: Character, isNew = false) => {
+      const latestExisting = allCharactersRef.current.find((c) => c.id === char.id);
       const stamped: Character = {
         ...char,
+        isFavorite:
+          typeof char.isFavorite === 'boolean'
+            ? char.isFavorite
+            : Boolean(latestExisting?.isFavorite),
+        favoriteOrder:
+          typeof char.favoriteOrder === 'number'
+            ? char.favoriteOrder
+            : latestExisting?.favoriteOrder ?? 99,
         updatedAt: new Date().toISOString(),
         createdAt: isNew ? new Date().toISOString() : char.createdAt || new Date().toISOString(),
       };
       setAllCharacters((prev) => {
         const exists = prev.some((c) => c.id === stamped.id);
-        return exists ? prev.map((c) => (c.id === stamped.id ? stamped : c)) : [stamped, ...prev];
+        const next = exists ? prev.map((c) => (c.id === stamped.id ? stamped : c)) : [stamped, ...prev];
+        allCharactersRef.current = next;
+        return next;
       });
       await putOne('characters', stamped);
       const fandomName = fandoms.find((f) => f.id === stamped.fandomId)?.name || 'Karakter Orisinal';
@@ -348,17 +491,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleFavorite = useCallback(
     async (id: string) => {
-      const target = allCharacters.find((c) => c.id === id);
+      const currentList = allCharactersRef.current;
+      const target = currentList.find((c) => c.id === id);
       if (!target) return;
       const nextFav = !target.isFavorite;
-      const maxOrder = allCharacters.reduce((m, c) => Math.max(m, c.favoriteOrder || 0), 0);
+      const maxOrder = currentList.reduce((m, c) => Math.max(m, c.favoriteOrder || 0), 0);
       const updated: Character = {
         ...target,
         isFavorite: nextFav,
         favoriteOrder: nextFav ? maxOrder + 1 : target.favoriteOrder,
         updatedAt: new Date().toISOString(),
       };
-      setAllCharacters((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      setAllCharacters((prev) => {
+        const next = prev.map((c) => (c.id === id ? updated : c));
+        allCharactersRef.current = next;
+        return next;
+      });
       await putOne('characters', updated);
       await logActivity(
         nextFav ? `Menandai ${target.name} sebagai Favorit` : `Menghapus ${target.name} dari Favorit`,
@@ -366,7 +514,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         id
       );
     },
-    [allCharacters, logActivity]
+    [logActivity]
   );
 
   const restoreCharacter = useCallback(
@@ -391,6 +539,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAllCharacters((prev) => prev.map((c) => (ids.includes(c.id) ? { ...c, deletedAt: now } : c)));
       await putMany('characters', updated);
       if (selectedCharId && ids.includes(selectedCharId)) setSelectedCharId(null);
+      setCharFlight(null);
       const label = targets.length === 1 ? targets[0].name : `${targets.length} karakter`;
       await logActivity(`Memindahkan ${label} ke Sampah`, 'delete');
       pushToast({
@@ -410,11 +559,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteCharacterPermanently = useCallback(
     async (id: string) => {
+      const snapshot = allCharacters.find((c) => c.id === id);
       setAllCharacters((prev) => prev.filter((c) => c.id !== id));
       await deleteOne('characters', id);
-      pushToast({ text: 'Karakter dihapus permanen.', kind: 'info' });
+      pushToast({
+        text: snapshot ? `${snapshot.name} dihapus permanen.` : 'Karakter dihapus permanen.',
+        kind: 'info',
+        undoLabel: snapshot ? 'Urungkan' : undefined,
+        onUndo: snapshot
+          ? async () => {
+              setAllCharacters((prev) => (prev.some((c) => c.id === snapshot.id) ? prev : [snapshot, ...prev]));
+              await putOne('characters', snapshot);
+            }
+          : undefined,
+      });
     },
-    [pushToast]
+    [allCharacters, pushToast]
   );
 
   const emptyTrash = useCallback(async () => {
@@ -495,18 +655,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (id: string) => {
       if (id === 'original') return;
       const target = fandoms.find((f) => f.id === id);
-      // Move orphaned characters to 'original'
-      const orphans = allCharacters
-        .filter((c) => c.fandomId === id)
-        .map((c) => ({ ...c, fandomId: 'original', subCategory: '' }));
+      const prevFandomSelected = selectedFandomId === id;
+      const affectedChars = allCharacters.filter((c) => c.fandomId === id);
+      const orphans = affectedChars.map((c) => ({ ...c, fandomId: 'original', subCategory: '' }));
       if (orphans.length) {
         setAllCharacters((prev) => prev.map((c) => (c.fandomId === id ? { ...c, fandomId: 'original', subCategory: '' } : c)));
         await putMany('characters', orphans);
       }
       setFandoms((prev) => prev.filter((f) => f.id !== id));
       await deleteOne('fandoms', id);
-      if (selectedFandomId === id) setSelectedFandomId(null);
-      if (target) pushToast({ text: `Universe ${target.name} dihapus. Karakter dipindah ke Karakter Orisinal.`, kind: 'info' });
+      if (prevFandomSelected) setSelectedFandomIdState(null);
+      if (target) {
+        pushToast({
+          text: `Universe ${target.name} dihapus. Karakter dipindah ke Karakter Orisinal.`,
+          kind: 'info',
+          undoLabel: 'Urungkan',
+          onUndo: async () => {
+            setFandoms((prev) =>
+              [...prev, target].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.order - b.order)
+            );
+            await putOne('fandoms', target);
+            if (affectedChars.length) {
+              const affectedMap = new Map(affectedChars.map((c) => [c.id, c]));
+              setAllCharacters((prev) => prev.map((c) => affectedMap.get(c.id) || c));
+              await putMany('characters', affectedChars);
+            }
+          },
+        });
+      }
     },
     [fandoms, allCharacters, selectedFandomId, pushToast]
   );
@@ -533,10 +709,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await putOne('folders', folder);
   }, []);
 
-  const deleteFolder = useCallback(async (id: string) => {
-    setFolders((prev) => prev.filter((f) => f.id !== id));
-    await deleteOne('folders', id);
-  }, []);
+  const deleteFolder = useCallback(
+    async (id: string) => {
+      const snapshot = folders.find((f) => f.id === id);
+      setFolders((prev) => prev.filter((f) => f.id !== id));
+      await deleteOne('folders', id);
+      pushToast({
+        text: snapshot ? `Folder "${snapshot.name}" dihapus.` : 'Folder dihapus.',
+        kind: 'info',
+        undoLabel: snapshot ? 'Urungkan' : undefined,
+        onUndo: snapshot
+          ? async () => {
+              setFolders((prev) => (prev.some((f) => f.id === snapshot.id) ? prev : [snapshot, ...prev]));
+              await putOne('folders', snapshot);
+            }
+          : undefined,
+      });
+    },
+    [folders, pushToast]
+  );
 
   const saveRelationship = useCallback(async (rel: RelationshipLink) => {
     setRelationships((prev) => {
@@ -546,10 +737,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await putOne('relationships', rel);
   }, []);
 
-  const deleteRelationship = useCallback(async (id: string) => {
-    setRelationships((prev) => prev.filter((r) => r.id !== id));
-    await deleteOne('relationships', id);
-  }, []);
+  const deleteRelationship = useCallback(
+    async (id: string) => {
+      const snapshot = relationships.find((r) => r.id === id);
+      setRelationships((prev) => prev.filter((r) => r.id !== id));
+      await deleteOne('relationships', id);
+      pushToast({
+        text: 'Hubungan karakter dihapus.',
+        kind: 'info',
+        undoLabel: snapshot ? 'Urungkan' : undefined,
+        onUndo: snapshot
+          ? async () => {
+              setRelationships((prev) => (prev.some((r) => r.id === snapshot.id) ? prev : [...prev, snapshot]));
+              await putOne('relationships', snapshot);
+            }
+          : undefined,
+      });
+    },
+    [relationships, pushToast]
+  );
 
   const saveTemplate = useCallback(async (tpl: CharacterTemplate) => {
     setTemplates((prev) => {
@@ -559,10 +765,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await putOne('templates', tpl);
   }, []);
 
-  const deleteTemplate = useCallback(async (id: string) => {
-    setTemplates((prev) => prev.filter((t) => t.id !== id));
-    await deleteOne('templates', id);
-  }, []);
+  const deleteTemplate = useCallback(
+    async (id: string) => {
+      const snapshot = templates.find((t) => t.id === id);
+      setTemplates((prev) => prev.filter((t) => t.id !== id));
+      await deleteOne('templates', id);
+      pushToast({
+        text: snapshot ? `Template "${snapshot.name}" dihapus.` : 'Template dihapus.',
+        kind: 'info',
+        undoLabel: snapshot ? 'Urungkan' : undefined,
+        onUndo: snapshot
+          ? async () => {
+              setTemplates((prev) => (prev.some((t) => t.id === snapshot.id) ? prev : [...prev, snapshot]));
+              await putOne('templates', snapshot);
+            }
+          : undefined,
+      });
+    },
+    [templates, pushToast]
+  );
 
   const saveLineup = useCallback(async (lineup: HeightLineup) => {
     setLineups((prev) => {
@@ -572,10 +793,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await putOne('lineups', lineup);
   }, []);
 
-  const deleteLineup = useCallback(async (id: string) => {
-    setLineups((prev) => prev.filter((l) => l.id !== id));
-    await deleteOne('lineups', id);
-  }, []);
+  const deleteLineup = useCallback(
+    async (id: string) => {
+      const snapshot = lineups.find((l) => l.id === id);
+      setLineups((prev) => prev.filter((l) => l.id !== id));
+      await deleteOne('lineups', id);
+      pushToast({
+        text: snapshot ? `Susunan "${snapshot.name}" dihapus.` : 'Susunan dihapus.',
+        kind: 'info',
+        undoLabel: snapshot ? 'Urungkan' : undefined,
+        onUndo: snapshot
+          ? async () => {
+              setLineups((prev) => (prev.some((l) => l.id === snapshot.id) ? prev : [snapshot, ...prev]));
+              await putOne('lineups', snapshot);
+            }
+          : undefined,
+      });
+    },
+    [lineups, pushToast]
+  );
 
   const saveHuntItem = useCallback(async (item: HuntItem) => {
     setHuntList((prev) => {
@@ -585,10 +821,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await putOne('huntList', item);
   }, []);
 
-  const deleteHuntItem = useCallback(async (id: string) => {
-    setHuntList((prev) => prev.filter((h) => h.id !== id));
-    await deleteOne('huntList', id);
-  }, []);
+  const deleteHuntItem = useCallback(
+    async (id: string) => {
+      const snapshot = huntList.find((h) => h.id === id);
+      setHuntList((prev) => prev.filter((h) => h.id !== id));
+      await deleteOne('huntList', id);
+      pushToast({
+        text: snapshot ? `"${snapshot.name}" dihapus dari buruan.` : 'Item buruan dihapus.',
+        kind: 'info',
+        undoLabel: snapshot ? 'Urungkan' : undefined,
+        onUndo: snapshot
+          ? async () => {
+              setHuntList((prev) => (prev.some((h) => h.id === snapshot.id) ? prev : [snapshot, ...prev]));
+              await putOne('huntList', snapshot);
+            }
+          : undefined,
+      });
+    },
+    [huntList, pushToast]
+  );
 
   const saveTierList = useCallback(async (tl: TierList) => {
     setTierLists((prev) => {
@@ -607,10 +858,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await putOne('drafts', draft);
   }, []);
 
-  const deleteDraft = useCallback(async (id: string) => {
-    setDrafts((prev) => prev.filter((d) => d.id !== id));
-    await deleteOne('drafts', id);
-  }, []);
+  const deleteDraft = useCallback(
+    async (id: string) => {
+      const snapshot = drafts.find((d) => d.id === id);
+      setDrafts((prev) => prev.filter((d) => d.id !== id));
+      await deleteOne('drafts', id);
+      pushToast({
+        text: snapshot ? `Draf "${snapshot.label}" dihapus.` : 'Draf dihapus.',
+        kind: 'info',
+        undoLabel: snapshot ? 'Urungkan' : undefined,
+        onUndo: snapshot
+          ? async () => {
+              setDrafts((prev) =>
+                (prev.some((d) => d.id === snapshot.id) ? prev : [snapshot, ...prev]).sort((a, b) =>
+                  b.updatedAt.localeCompare(a.updatedAt)
+                )
+              );
+              await putOne('drafts', snapshot);
+            }
+          : undefined,
+      });
+    },
+    [drafts, pushToast]
+  );
 
   const importPayload = useCallback(
     async (payload: ExportPayload, strategy: 'merge' | 'overwrite' | 'skip') => {
@@ -728,112 +998,427 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDrafts([]);
     setSettings(DEFAULT_SETTINGS);
     setSelectedCharId(null);
-    setSelectedFandomId(null);
+    setCharFlight(null);
+    setSelectedFandomIdState(null);
     pushToast({ text: 'Data direset ke 3 karakter contoh awal.', kind: 'success' });
   }, [pushToast]);
 
-  const openCharacter = useCallback((id: string) => {
-    setSelectedCharId(id);
+  const triggerThemeWash = useCallback(
+    (color: string, origin?: { x: number; y: number }) => {
+      if (!settings.animationsEnabled || settings.motionIntensity === 'hemat') return;
+      if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      washKeyRef.current += 1;
+      const k = washKeyRef.current;
+      setThemeWash({ key: k, color: color || '#0047FF', origin });
+      if (washTimerRef.current) window.clearTimeout(washTimerRef.current);
+      washTimerRef.current = window.setTimeout(() => {
+        setThemeWash((prev) => (prev?.key === k ? null : prev));
+      }, 270);
+    },
+    [settings.animationsEnabled, settings.motionIntensity]
+  );
+
+  const clearCharFlight = useCallback((key: number) => {
+    setCharFlight((prev) => (prev?.key === key ? null : prev));
   }, []);
 
-  const closeCharacter = useCallback(() => {
-    setSelectedCharId(null);
+  const getScrollKey = useCallback((menu: MenuId, fandomId: string | null) => {
+    return menu === 'koleksi' ? `koleksi:${fandomId ?? 'portal'}` : menu;
   }, []);
+
+  const restoreScrollY = useCallback((y: number) => {
+    if (typeof window === 'undefined') return;
+    window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+      });
+    });
+  }, []);
+
+  const openQuickPreview = useCallback((id: string) => {
+    clearToasts();
+    setCharFlight(null);
+    setQuickPreviewCharId(id);
+  }, [clearToasts]);
+
+  const closeQuickPreview = useCallback(() => {
+    setQuickPreviewCharId(null);
+  }, []);
+
+  const setSelectedFandomId = useCallback(
+    (id: string | null) => {
+      clearToasts();
+      setCharFlight(null);
+      if (typeof window !== 'undefined') {
+        const curKey = getScrollKey('koleksi', selectedFandomId);
+        scrollPositionsRef.current[curKey] = window.scrollY;
+      }
+      if (id && id !== selectedFandomId) {
+        const fm = fandoms.find((f) => f.id === id);
+        triggerThemeWash(fm?.color || '#0047FF');
+      }
+      setSelectedFandomIdState(id);
+      const nextKey = getScrollKey('koleksi', id);
+      const saved = scrollPositionsRef.current[nextKey] ?? 0;
+      restoreScrollY(saved);
+    },
+    [selectedFandomId, fandoms, triggerThemeWash, getScrollKey, restoreScrollY, clearToasts]
+  );
+
+  const openCharacter = useCallback(
+    (id: string, originRect?: RectBox | null) => {
+      clearToasts();
+      const wasClosed = !selectedCharId;
+      if (wasClosed && typeof window !== 'undefined') {
+        savedScrollYRef.current = window.scrollY;
+        const curKey = getScrollKey(activeMenu, selectedFandomId);
+        scrollPositionsRef.current[curKey] = window.scrollY;
+      }
+      setQuickPreviewCharId(null);
+      const validRect =
+        originRect && originRect.width > 12 && originRect.height > 12 ? originRect : null;
+      if (validRect) {
+        lastOriginRectsRef.current[id] = validRect;
+        setCharOriginRect(validRect);
+      } else if (originRect === null || wasClosed) {
+        setCharOriginRect(null);
+      }
+
+      const target = allCharacters.find((c) => c.id === id);
+      if (target) {
+        triggerThemeWash(
+          target.themeColor || '#0047FF',
+          validRect
+            ? { x: validRect.left + validRect.width / 2, y: validRect.top + validRect.height / 2 }
+            : undefined
+        );
+        const allowMotion =
+          settings.animationsEnabled &&
+          settings.motionIntensity !== 'hemat' &&
+          (typeof window === 'undefined' || !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        const art = target.fullBodyUrl || target.avatarUrl;
+        if (wasClosed && validRect && art && allowMotion) {
+          flightKeyRef.current += 1;
+          setCharFlight({
+            key: flightKeyRef.current,
+            charId: id,
+            src: art,
+            accent: target.themeColor || '#0047FF',
+            from: validRect,
+            to: null,
+            mode: 'open',
+          });
+        } else {
+          setCharFlight(null);
+        }
+      } else {
+        setCharFlight(null);
+      }
+
+      setSelectedCharId(id);
+    },
+    [selectedCharId, allCharacters, triggerThemeWash, settings.animationsEnabled, settings.motionIntensity, activeMenu, selectedFandomId, getScrollKey, clearToasts]
+  );
+
+  const closeCharacter = useCallback(() => {
+    clearToasts();
+    const closingId = selectedCharId;
+    const allowMotion =
+      settings.animationsEnabled &&
+      settings.motionIntensity !== 'hemat' &&
+      (typeof window === 'undefined' || !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    if (closingId && allowMotion && typeof document !== 'undefined') {
+      const target = allCharacters.find((c) => c.id === closingId);
+      const savedRect = lastOriginRectsRef.current[closingId] || charOriginRect;
+      const stageEl = document.querySelector('[data-detail-hero-stage]');
+      const art = target?.fullBodyUrl || target?.avatarUrl;
+      if (stageEl && savedRect && art) {
+        const sr = stageEl.getBoundingClientRect();
+        const inView =
+          savedRect.top + savedRect.height > -40 &&
+          savedRect.top < window.innerHeight + 40 &&
+          savedRect.left + savedRect.width > -40 &&
+          savedRect.left < window.innerWidth + 40;
+        if (sr.width > 16 && sr.height > 16 && inView) {
+          flightKeyRef.current += 1;
+          setCharFlight({
+            key: flightKeyRef.current,
+            charId: closingId,
+            src: art,
+            accent: target?.themeColor || '#0047FF',
+            from: { left: sr.left, top: sr.top, width: sr.width, height: sr.height },
+            to: savedRect,
+            mode: 'close',
+          });
+        }
+      }
+    }
+
+    setSelectedCharId(null);
+    restoreScrollY(savedScrollYRef.current);
+  }, [selectedCharId, allCharacters, charOriginRect, settings.animationsEnabled, settings.motionIntensity, restoreScrollY, clearToasts]);
+
+  const handleSetActiveMenu = useCallback(
+    (menu: MenuId) => {
+      clearToasts();
+      setCharFlight(null);
+      if (typeof window !== 'undefined') {
+        const curKey = getScrollKey(activeMenu, selectedFandomId);
+        scrollPositionsRef.current[curKey] = window.scrollY;
+      }
+
+      if (menu === activeMenu) {
+        if (menu === 'koleksi') {
+          setSelectedFandomIdState(null); // tapping Koleksi again returns to fandom portal
+          const portalSaved = scrollPositionsRef.current[getScrollKey('koleksi', null)] ?? 0;
+          restoreScrollY(portalSaved);
+        }
+        return;
+      }
+
+      const nextSaved = scrollPositionsRef.current[getScrollKey(menu, selectedFandomId)] ?? 0;
+
+      const orderedIds = settings.menuPreferences?.length
+        ? [...settings.menuPreferences].sort((a, b) => a.order - b.order).map((p) => p.id)
+        : [];
+      const fromIdx = orderedIds.indexOf(activeMenu);
+      const toIdx = orderedIds.indexOf(menu);
+      const dir: 1 | -1 = fromIdx >= 0 && toIdx >= 0 && toIdx < fromIdx ? -1 : 1;
+
+      const allowMotion =
+        settings.animationsEnabled &&
+        settings.motionIntensity !== 'hemat' &&
+        (typeof window === 'undefined' || !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+      const applySwitch = () => {
+        setNavDirection(dir);
+        setActiveMenu(menu);
+        if (menu !== 'tambah') {
+          setEditingCharId(null);
+        }
+      };
+
+      const doc = typeof document !== 'undefined'
+        ? (document as Document & {
+            startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+          })
+        : null;
+
+      if (allowMotion && doc && typeof doc.startViewTransition === 'function') {
+        document.documentElement.dataset.navDir = dir > 0 ? 'fwd' : 'back';
+        vtSupportedRef.current = true;
+        setVtActive(true);
+        try {
+          const vt = doc.startViewTransition(() => {
+            flushSync(applySwitch);
+            window.scrollTo({ top: nextSaved, behavior: 'instant' as ScrollBehavior });
+          });
+          vt.finished.finally(() => {
+            setVtActive(false);
+          });
+          return;
+        } catch {
+          vtSupportedRef.current = false;
+          setVtActive(false);
+        }
+      }
+
+      setVtActive(false);
+      applySwitch();
+      restoreScrollY(nextSaved);
+    },
+    [activeMenu, selectedFandomId, settings.menuPreferences, settings.animationsEnabled, settings.motionIntensity, getScrollKey, restoreScrollY, clearToasts]
+  );
 
   const startEditCharacter = useCallback((id: string | null, prefill?: Partial<Character>) => {
     setEditingCharId(id);
     setWizardPrefill(prefill || null);
+    setCharFlight(null);
     setSelectedCharId(null);
-    setActiveMenu('tambah');
-  }, []);
+    setQuickPreviewCharId(null);
+    handleSetActiveMenu('tambah');
+  }, [handleSetActiveMenu]);
 
   const jumpToHeightCompare = useCallback((ids: string[]) => {
     setHeightPreloadIds(ids);
+    setCharFlight(null);
     setSelectedCharId(null);
-    setActiveMenu('tinggi');
-  }, []);
+    setQuickPreviewCharId(null);
+    handleSetActiveMenu('tinggi');
+  }, [handleSetActiveMenu]);
 
   const jumpToStatCompare = useCallback((ids: string[]) => {
     setStatPreloadIds(ids);
+    setCharFlight(null);
     setSelectedCharId(null);
-    setActiveMenu('statistik');
-  }, []);
+    setQuickPreviewCharId(null);
+    handleSetActiveMenu('statistik');
+  }, [handleSetActiveMenu]);
 
-  const value: AppContextValue = {
-    ready,
-    activeMenu,
-    setActiveMenu: (menu) => {
-      if (menu === 'koleksi' && activeMenu === 'koleksi') {
-        setSelectedFandomId(null); // tapping Koleksi again returns to fandom portal
-      }
-      if (menu !== 'tambah') {
-        setEditingCharId(null);
-      }
-      setActiveMenu(menu);
-    },
-    selectedFandomId,
-    setSelectedFandomId,
-    selectedCharId,
-    openCharacter,
-    closeCharacter,
-    editingCharId,
-    startEditCharacter,
-    wizardPrefill,
-    clearWizardPrefill: () => setWizardPrefill(null),
-    heightPreloadIds,
-    jumpToHeightCompare,
-    clearHeightPreload: () => setHeightPreloadIds([]),
-    statPreloadIds,
-    jumpToStatCompare,
-    clearStatPreload: () => setStatPreloadIds([]),
-    searchOpen,
-    setSearchOpen,
-    characters,
-    trashedCharacters,
-    allCharacters,
-    fandoms,
-    folders,
-    relationships,
-    templates,
-    lineups,
-    huntList,
-    tierLists,
-    activities,
-    drafts,
-    settings,
-    toasts,
-    pushToast,
-    dismissToast,
-    saveCharacter,
-    toggleFavorite,
-    trashCharacters,
-    restoreCharacter,
-    deleteCharacterPermanently,
-    emptyTrash,
-    bulkUpdateCharacters,
-    reorderFavorites,
-    duplicateCharacter,
-    saveFandom,
-    deleteFandom,
-    reorderFandoms,
-    saveFolder,
-    deleteFolder,
-    saveRelationship,
-    deleteRelationship,
-    saveTemplate,
-    deleteTemplate,
-    saveLineup,
-    deleteLineup,
-    saveHuntItem,
-    deleteHuntItem,
-    saveTierList,
-    saveDraft,
-    deleteDraft,
-    updateSettings,
-    logActivity,
-    importPayload,
-    resetAllData,
-  };
+  const clearWizardPrefill = useCallback(() => setWizardPrefill(null), []);
+  const clearHeightPreload = useCallback(() => setHeightPreloadIds([]), []);
+  const clearStatPreload = useCallback(() => setStatPreloadIds([]), []);
+
+  const value: AppContextValue = useMemo(
+    () => ({
+      ready,
+      activeMenu,
+      navDirection,
+      vtActive,
+      setActiveMenu: handleSetActiveMenu,
+      selectedFandomId,
+      setSelectedFandomId,
+      selectedCharId,
+      quickPreviewCharId,
+      openQuickPreview,
+      closeQuickPreview,
+      charOriginRect,
+      themeWash,
+      triggerThemeWash,
+      charFlight,
+      clearCharFlight,
+      openCharacter,
+      closeCharacter,
+      editingCharId,
+      startEditCharacter,
+      wizardPrefill,
+      clearWizardPrefill,
+      heightPreloadIds,
+      jumpToHeightCompare,
+      clearHeightPreload,
+      statPreloadIds,
+      jumpToStatCompare,
+      clearStatPreload,
+      searchOpen,
+      setSearchOpen,
+      characters,
+      trashedCharacters,
+      allCharacters,
+      fandoms,
+      folders,
+      relationships,
+      templates,
+      lineups,
+      huntList,
+      tierLists,
+      activities,
+      drafts,
+      settings,
+      toasts,
+      pushToast,
+      dismissToast,
+      clearToasts,
+      saveCharacter,
+      toggleFavorite,
+      trashCharacters,
+      restoreCharacter,
+      deleteCharacterPermanently,
+      emptyTrash,
+      bulkUpdateCharacters,
+      reorderFavorites,
+      duplicateCharacter,
+      saveFandom,
+      deleteFandom,
+      reorderFandoms,
+      saveFolder,
+      deleteFolder,
+      saveRelationship,
+      deleteRelationship,
+      saveTemplate,
+      deleteTemplate,
+      saveLineup,
+      deleteLineup,
+      saveHuntItem,
+      deleteHuntItem,
+      saveTierList,
+      saveDraft,
+      deleteDraft,
+      updateSettings,
+      logActivity,
+      importPayload,
+      resetAllData,
+    }),
+    [
+      ready,
+      activeMenu,
+      navDirection,
+      vtActive,
+      handleSetActiveMenu,
+      selectedFandomId,
+      setSelectedFandomId,
+      selectedCharId,
+      quickPreviewCharId,
+      openQuickPreview,
+      closeQuickPreview,
+      charOriginRect,
+      themeWash,
+      triggerThemeWash,
+      charFlight,
+      clearCharFlight,
+      openCharacter,
+      closeCharacter,
+      editingCharId,
+      startEditCharacter,
+      wizardPrefill,
+      clearWizardPrefill,
+      heightPreloadIds,
+      jumpToHeightCompare,
+      clearHeightPreload,
+      statPreloadIds,
+      jumpToStatCompare,
+      clearStatPreload,
+      searchOpen,
+      characters,
+      trashedCharacters,
+      allCharacters,
+      fandoms,
+      folders,
+      relationships,
+      templates,
+      lineups,
+      huntList,
+      tierLists,
+      activities,
+      drafts,
+      settings,
+      toasts,
+      pushToast,
+      dismissToast,
+      clearToasts,
+      saveCharacter,
+      toggleFavorite,
+      trashCharacters,
+      restoreCharacter,
+      deleteCharacterPermanently,
+      emptyTrash,
+      bulkUpdateCharacters,
+      reorderFavorites,
+      duplicateCharacter,
+      saveFandom,
+      deleteFandom,
+      reorderFandoms,
+      saveFolder,
+      deleteFolder,
+      saveRelationship,
+      deleteRelationship,
+      saveTemplate,
+      deleteTemplate,
+      saveLineup,
+      deleteLineup,
+      saveHuntItem,
+      deleteHuntItem,
+      saveTierList,
+      saveDraft,
+      deleteDraft,
+      updateSettings,
+      logActivity,
+      importPayload,
+      resetAllData,
+    ]
+  );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };

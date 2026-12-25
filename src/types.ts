@@ -229,9 +229,17 @@ export interface WidgetPreference {
   order: number;
 }
 
+export type MotionIntensity = 'ramai' | 'normal' | 'hemat';
+export type MotionSpeed = 'cepat' | 'normal' | 'santai';
+
 export interface AppSettings {
   themeMode: 'light' | 'dark' | 'system';
   animationsEnabled: boolean;
+  motionIntensity: MotionIntensity;
+  motionSpeed: MotionSpeed;
+  targetFps: 30 | 60;
+  showFpsCounter: boolean;
+  soundEnabled: boolean;
   userHeightCm: number;
   lastGachaDate: string | null;
   lastGachaCharId: string | null;
@@ -272,21 +280,21 @@ export const MENU_META: Record<
   MenuId,
   { label: string; shortLabel: string; accent: string; description: string }
 > = {
-  beranda: { label: 'Beranda', shortLabel: 'Beranda', accent: '#2563EB', description: 'Lobi utama dan ringkasan koleksi' },
-  koleksi: { label: 'Koleksi', shortLabel: 'Koleksi', accent: '#F97316', description: 'Portal universe dan album kartu' },
-  tambah: { label: 'Tambah Karakter', shortLabel: 'Tambah', accent: '#10B981', description: 'Wizard pembuatan karakter baru' },
-  favorit: { label: 'Favorit', shortLabel: 'Favorit', accent: '#D97706', description: 'Panggung sorotan karakter pilihan' },
-  folder: { label: 'Folder', shortLabel: 'Folder', accent: '#4F46E5', description: 'Album folder 3D interaktif' },
-  tinggi: { label: 'Banding Tinggi', shortLabel: 'Tinggi', accent: '#0D9488', description: 'Studio pengukuran tinggi presisi' },
-  statistik: { label: 'Banding Statistik', shortLabel: 'VS Stat', accent: '#E11D48', description: 'Layar VS dengan grafik radar' },
-  hubungan: { label: 'Peta Hubungan', shortLabel: 'Relasi', accent: '#7C3AED', description: 'Jaring relasi antar karakter' },
-  galeri: { label: 'Galeri', shortLabel: 'Galeri', accent: '#0284C7', description: 'Masonry semua foto karakter' },
-  linimasa: { label: 'Linimasa', shortLabel: 'Linimasa', accent: '#B45309', description: 'Jejak waktu penemuan karakter' },
-  game: { label: 'Game', shortLabel: 'Game', accent: '#DB2777', description: 'Tebak siluet, kuis, turnamen, gacha' },
-  pencapaian: { label: 'Pencapaian', shortLabel: 'Lencana', accent: '#CA8A04', description: 'Lencana dan target koleksi' },
-  tier: { label: 'Tier List', shortLabel: 'Tier List', accent: '#0EA5E9', description: 'Peringkat seret-lepas S sampai D' },
-  buruan: { label: 'Daftar Buruan', shortLabel: 'Buruan', accent: '#DC2626', description: 'Target karakter yang dicari' },
-  pengaturan: { label: 'Pengaturan', shortLabel: 'Atur', accent: '#475569', description: 'Tema, ekspor/impor, dan sampah' },
+  beranda: { label: 'Beranda', shortLabel: 'Beranda', accent: '#0047FF', description: 'Sampul utama dan ringkasan koleksi' },
+  koleksi: { label: 'Koleksi', shortLabel: 'Koleksi', accent: '#0047FF', description: 'Indeks universe dan album karakter' },
+  tambah: { label: 'Tambah Karakter', shortLabel: 'Tambah', accent: '#2BB673', description: 'Formulir bertahap karakter baru' },
+  favorit: { label: 'Favorit', shortLabel: 'Favorit', accent: '#FF6B1A', description: 'Panggung karakter pilihan utama' },
+  folder: { label: 'Folder', shortLabel: 'Folder', accent: '#0047FF', description: 'Arsip folder 3D interaktif' },
+  tinggi: { label: 'Banding Tinggi', shortLabel: 'Tinggi', accent: '#0047FF', description: 'Studio pengukuran tinggi presisi' },
+  statistik: { label: 'Banding Statistik', shortLabel: 'VS Stat', accent: '#FF6B1A', description: 'Layar perbandingan dengan grafik radar' },
+  hubungan: { label: 'Peta Hubungan', shortLabel: 'Relasi', accent: '#0047FF', description: 'Jaring relasi antar karakter' },
+  galeri: { label: 'Galeri', shortLabel: 'Galeri', accent: '#111318', description: 'Semua foto dalam susunan masonry' },
+  linimasa: { label: 'Linimasa', shortLabel: 'Linimasa', accent: '#FF6B1A', description: 'Urutan waktu penemuan karakter' },
+  game: { label: 'Game', shortLabel: 'Game', accent: '#FF6B1A', description: 'Tebak siluet, kuis, turnamen, gacha' },
+  pencapaian: { label: 'Pencapaian', shortLabel: 'Lencana', accent: '#2BB673', description: 'Lencana dan target koleksi' },
+  tier: { label: 'Tier List', shortLabel: 'Tier List', accent: '#0047FF', description: 'Peringkat seret-lepas S sampai D' },
+  buruan: { label: 'Daftar Buruan', shortLabel: 'Buruan', accent: '#FF6B1A', description: 'Target karakter yang dicari' },
+  pengaturan: { label: 'Pengaturan', shortLabel: 'Atur', accent: '#111318', description: 'Tema, ekspor/impor, dan sampah' },
 };
 
 export const DEFAULT_STATS: CharacterStat[] = [
@@ -319,6 +327,11 @@ export const DEFAULT_MENU_ORDER: MenuId[] = [
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'light',
   animationsEnabled: true,
+  motionIntensity: 'ramai',
+  motionSpeed: 'normal',
+  targetFps: 60,
+  showFpsCounter: false,
+  soundEnabled: true,
   userHeightCm: 168,
   lastGachaDate: null,
   lastGachaCharId: null,

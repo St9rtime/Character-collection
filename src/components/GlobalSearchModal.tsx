@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Crosshair, FolderOpen, Globe, Search, UserRound, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CharImage } from './CharImage';
+import { Portal, useBodyScrollLock } from './Portal';
+import { EmptyStateIllustration, useMotionPrefs } from './TactileUI';
+import { SPRING_BOUNCY, SPRING_SNAP, getIntensityTransition } from '../lib/motionPresets';
+import { playClick, playSheetClose } from '../lib/sound';
 
 export const GlobalSearchModal: React.FC = () => {
   const {
@@ -16,14 +21,41 @@ export const GlobalSearchModal: React.FC = () => {
     setSelectedFandomId,
   } = useApp();
   const [query, setQuery] = useState('');
+  const [viewportStyle, setViewportStyle] = useState<{ top: number; height: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { intensity, isHemat } = useMotionPrefs();
+
+  useBodyScrollLock(searchOpen);
 
   useEffect(() => {
-    if (searchOpen) {
-      setQuery('');
-      setTimeout(() => inputRef.current?.focus(), 40);
-    }
+    if (!searchOpen) return;
+    setQuery('');
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 60);
+
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      if (!vv) {
+        setViewportStyle({ top: 0, height: window.innerHeight });
+        return;
+      }
+      setViewportStyle({ top: vv.offsetTop, height: vv.height });
+    };
+    syncViewport();
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      window.clearTimeout(timer);
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
   }, [searchOpen]);
+
+  const close = () => {
+    playSheetClose();
+    setSearchOpen(false);
+  };
 
   const q = query.trim().toLowerCase();
 
@@ -49,8 +81,6 @@ export const GlobalSearchModal: React.FC = () => {
     return { charHits, fandomHits, folderHits, huntHits };
   }, [q, characters, fandoms, folders, huntList]);
 
-  if (!searchOpen) return null;
-
   const hasAny =
     results.charHits.length ||
     results.fandomHits.length ||
@@ -58,162 +88,203 @@ export const GlobalSearchModal: React.FC = () => {
     results.huntHits.length;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 bg-black/50 backdrop-blur-sm"
-      onClick={() => setSearchOpen(false)}
-    >
-      <div
-        className="w-full max-w-xl rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden anim-pop"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-200/80 dark:border-slate-800">
-          <Search size={20} className="text-slate-400 shrink-0" />
-          <input
-            ref={inputRef}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari nama karakter, fandom, tag, kutipan, atau folder…"
-            className="w-full bg-transparent text-base text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none min-h-[40px]"
-          />
-          <button
-            onClick={() => setSearchOpen(false)}
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-            aria-label="Tutup pencarian"
+    <Portal>
+      <AnimatePresence>
+        {searchOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          style={
+            viewportStyle
+              ? { top: `${viewportStyle.top}px`, height: `${viewportStyle.height}px` }
+              : undefined
+          }
+          className="fixed inset-x-0 top-0 bottom-0 z-[88] flex items-start justify-center pt-4 sm:pt-[8vh] pb-4 px-3 sm:px-4 bg-black/55"
+          onClick={close}
+        >
+          <motion.div
+            initial={isHemat ? { opacity: 0 } : { opacity: 0, y: -18, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={isHemat ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.96 }}
+            transition={getIntensityTransition(intensity, SPRING_BOUNCY)}
+            className="w-full max-w-xl max-h-full flex flex-col min-h-0"
+            onClick={(e) => e.stopPropagation()}
           >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="max-h-[60vh] overflow-y-auto soft-scroll p-3 space-y-4">
-          {!hasAny && (
-            <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-              Tidak ditemukan hasil untuk “{query}”.
-            </div>
-          )}
-
-          {results.charHits.length > 0 && (
-            <div className="space-y-1">
-              <div className="px-3 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Karakter
-              </div>
-              {results.charHits.map((c) => {
-                const fm = fandoms.find((f) => f.id === c.fandomId);
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => {
-                      setSearchOpen(false);
-                      openCharacter(c.id);
-                    }}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800/70 text-left transition-colors"
-                  >
-                    <CharImage
-                      src={c.avatarUrl || c.fullBodyUrl}
-                      alt={c.name}
-                      accent={c.themeColor}
-                      className="w-11 h-11 rounded-xl shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-semibold text-sm text-slate-900 dark:text-white truncate">
-                        {c.name}
-                      </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {fm?.name || 'Karakter Orisinal'}
-                        {c.heightCm ? ` · ${c.heightCm} cm` : ''}
-                        {c.occupation ? ` · ${c.occupation}` : ''}
-                      </div>
-                    </div>
-                    <ArrowRight size={16} className="text-slate-400 shrink-0" />
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {results.fandomHits.length > 0 && (
-            <div className="space-y-1">
-              <div className="px-3 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Fandom / Universe
-              </div>
-              {results.fandomHits.map((f) => (
-                <button
-                  key={f.id}
-                  onClick={() => {
-                    setSearchOpen(false);
-                    setSelectedFandomId(f.id);
-                    setActiveMenu('koleksi');
-                  }}
-                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800/70 text-left transition-colors"
+            <div className="w-full max-h-full flex flex-col min-h-0 rounded-2xl liquid-glass-heavy liquid-glass-sheen overflow-hidden shadow-2xl">
+              <div className="shrink-0 relative z-10 flex items-center gap-3 px-4 py-3 border-b border-[#111318]/10 dark:border-white/12 bg-white/75 dark:bg-[#141720]/75">
+                <motion.span
+                  key={q.length ? 'typing' : 'idle'}
+                  initial={isHemat ? false : { rotate: -24, scale: 0.9 }}
+                  animate={{ rotate: 0, scale: 1 }}
+                  transition={getIntensityTransition(intensity, SPRING_BOUNCY)}
+                  className="text-[#0047FF] dark:text-[#7BA4FF] shrink-0 inline-flex"
                 >
-                  <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0"
-                    style={{ backgroundColor: f.color }}
-                  >
-                    <Globe size={18} />
+                  <Search size={20} />
+                </motion.span>
+                <input
+                  ref={inputRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Cari nama karakter, fandom, tag, kutipan, atau folder…"
+                  className="w-full rounded-xl px-2.5 bg-transparent text-base text-[#111318] dark:text-white placeholder:text-[#111318]/45 dark:placeholder:text-white/45 border border-transparent input-glow min-h-[40px]"
+                />
+                <button
+                  onClick={close}
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl glass-btn text-[#111318]/70 dark:text-white/70 transition-colors"
+                  aria-label="Tutup pencarian"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overscroll-contain soft-scroll p-3 pb-5 space-y-4">
+                {!hasAny && (
+                  <EmptyStateIllustration
+                    icon={<Search size={22} />}
+                    title={`Tidak ada hasil untuk “${query}”`}
+                    subtitle="Coba kata kunci lain seperti nama, tag, atau asal universe."
+                    className="py-10 bg-transparent dark:bg-transparent"
+                  />
+                )}
+
+                {results.charHits.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="px-3 text-xs font-bold text-[#111318]/55 dark:text-white/55">
+                      Karakter
+                    </div>
+                    {results.charHits.map((c, idx) => {
+                      const fm = fandoms.find((f) => f.id === c.fandomId);
+                      return (
+                        <motion.button
+                          key={c.id}
+                          initial={isHemat ? false : { opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ ...SPRING_SNAP, delay: idx * 0.025 }}
+                          whileTap={isHemat ? undefined : { scale: 0.98 }}
+                          onClick={() => {
+                            playClick();
+                            setSearchOpen(false);
+                            openCharacter(c.id);
+                          }}
+                          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/70 dark:hover:bg-white/10 text-left transition-colors"
+                        >
+                          <CharImage
+                            src={c.avatarUrl || c.fullBodyUrl}
+                            alt={c.name}
+                            accent={c.themeColor}
+                            className="w-11 h-11 rounded-lg shrink-0"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-sm text-[#111318] dark:text-white truncate">
+                              {c.name}
+                            </div>
+                            <div className="text-xs text-[#111318]/60 dark:text-white/60 truncate">
+                              {fm?.name || 'Karakter Orisinal'}
+                              {c.heightCm ? ` — ${c.heightCm} cm` : ''}
+                              {c.occupation ? ` — ${c.occupation}` : ''}
+                            </div>
+                          </div>
+                          <ArrowRight size={16} className="text-[#111318]/40 dark:text-white/40 shrink-0" />
+                        </motion.button>
+                      );
+                    })}
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-sm text-slate-900 dark:text-white truncate">
-                      {f.name}
+                )}
+
+                {results.fandomHits.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="px-3 text-xs font-bold text-[#111318]/55 dark:text-white/55">
+                      Fandom / universe
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {characters.filter((c) => c.fandomId === f.id).length} karakter
-                    </div>
+                    {results.fandomHits.map((f) => (
+                      <motion.button
+                        key={f.id}
+                        whileTap={isHemat ? undefined : { scale: 0.98 }}
+                        onClick={() => {
+                          playClick();
+                          setSearchOpen(false);
+                          setSelectedFandomId(f.id);
+                          setActiveMenu('koleksi');
+                        }}
+                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/70 dark:hover:bg-white/10 text-left transition-colors"
+                      >
+                        <div
+                          className="w-10 h-10 rounded-lg flex items-center justify-center text-white shrink-0 shadow-sm"
+                          style={{ backgroundColor: f.color }}
+                        >
+                          <Globe size={18} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-sm text-[#111318] dark:text-white truncate">
+                            {f.name}
+                          </div>
+                          <div className="text-xs text-[#111318]/60 dark:text-white/60 truncate tabular-nums">
+                            {characters.filter((c) => c.fandomId === f.id).length} karakter
+                          </div>
+                        </div>
+                      </motion.button>
+                    ))}
                   </div>
-                </button>
-              ))}
-            </div>
-          )}
+                )}
 
-          {results.folderHits.length > 0 && (
-            <div className="space-y-1">
-              <div className="px-3 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Folder
+                {results.folderHits.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="px-3 text-xs font-bold text-[#111318]/55 dark:text-white/55">
+                      Folder
+                    </div>
+                    {results.folderHits.map((fd) => (
+                      <button
+                        key={fd.id}
+                        onClick={() => {
+                          playClick();
+                          setSearchOpen(false);
+                          setActiveMenu('folder');
+                        }}
+                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/70 dark:hover:bg-white/10 text-left transition-colors"
+                      >
+                        <FolderOpen size={18} style={{ color: fd.color }} />
+                        <span className="text-sm font-bold text-[#111318] dark:text-white">{fd.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {results.huntHits.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="px-3 text-xs font-bold text-[#111318]/55 dark:text-white/55">
+                      Daftar buruan
+                    </div>
+                    {results.huntHits.map((h) => (
+                      <button
+                        key={h.id}
+                        onClick={() => {
+                          playClick();
+                          setSearchOpen(false);
+                          setActiveMenu('buruan');
+                        }}
+                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/70 dark:hover:bg-white/10 text-left transition-colors"
+                      >
+                        <Crosshair size={18} className="text-[#FF6B1A]" />
+                        <span className="text-sm font-bold text-[#111318] dark:text-white">{h.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {!q && (
+                  <div className="px-3 pt-2 border-t border-[#111318]/10 dark:border-white/12 flex items-center gap-2 text-xs text-[#111318]/55 dark:text-white/55">
+                    <UserRound size={14} />
+                    <span>Tekan Ctrl+K / Cmd+K kapan saja untuk mencari cepat.</span>
+                  </div>
+                )}
               </div>
-              {results.folderHits.map((fd) => (
-                <button
-                  key={fd.id}
-                  onClick={() => {
-                    setSearchOpen(false);
-                    setActiveMenu('folder');
-                  }}
-                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800/70 text-left"
-                >
-                  <FolderOpen size={18} style={{ color: fd.color }} />
-                  <span className="text-sm font-medium text-slate-900 dark:text-white">{fd.name}</span>
-                </button>
-              ))}
             </div>
-          )}
-
-          {results.huntHits.length > 0 && (
-            <div className="space-y-1">
-              <div className="px-3 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Daftar Buruan
-              </div>
-              {results.huntHits.map((h) => (
-                <button
-                  key={h.id}
-                  onClick={() => {
-                    setSearchOpen(false);
-                    setActiveMenu('buruan');
-                  }}
-                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800/70 text-left"
-                >
-                  <Crosshair size={18} className="text-rose-500" />
-                  <span className="text-sm font-medium text-slate-900 dark:text-white">{h.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {!q && (
-            <div className="px-3 pt-2 border-t border-slate-200/70 dark:border-slate-800 flex items-center gap-2 text-xs text-slate-400">
-              <UserRound size={14} />
-              <span>Tekan Ctrl+K / Cmd+K kapan saja untuk mencari cepat.</span>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+      </AnimatePresence>
+    </Portal>
   );
 };

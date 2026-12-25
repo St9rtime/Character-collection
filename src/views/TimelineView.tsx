@@ -1,11 +1,26 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
+import { motion, useScroll, useSpring } from 'motion/react';
 import { CalendarDays } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { hexWithAlpha } from '../lib/imageUtils';
 import { CharImage } from '../components/CharImage';
+import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_BOUNCY, getIntensityTransition } from '../lib/motionPresets';
 
 export const TimelineView: React.FC = () => {
   const { characters, fandoms, openCharacter } = useApp();
+  const { intensity, isHemat } = useMotionPrefs();
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const { scrollYProgress } = useScroll({
+    target: listRef,
+    offset: ['start 78%', 'end 68%'],
+  });
+  const lineScale = useSpring(scrollYProgress, {
+    stiffness: 220,
+    damping: 30,
+    restDelta: 0.001,
+  });
 
   const grouped = useMemo(() => {
     const sorted = [...characters].sort((a, b) =>
@@ -28,69 +43,100 @@ export const TimelineView: React.FC = () => {
   }, [characters]);
 
   return (
-    <div className="space-y-6 anim-slide">
-      <div>
-        <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
-          Jejak Penemuan
-        </p>
-        <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white">
-          Linimasa Koleksi
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+    <div className="space-y-6">
+      <div className="space-y-1">
+        <AnimatedTitle text="Linimasa" accentColor="#0047FF" />
+        <p className="text-sm text-[#111318]/60 dark:text-white/60">
           Urutan kronologis karakter yang kamu temukan dan tambahkan.
         </p>
       </div>
 
       {grouped.length === 0 ? (
-        <div className="py-16 text-center rounded-3xl bg-white dark:bg-[#171A24] border border-dashed border-slate-300 dark:border-slate-700 text-slate-500">
-          Belum ada catatan linimasa.
-        </div>
+        <EmptyStateIllustration
+          title="Belum ada catatan linimasa"
+          subtitle="Tambahkan karakter ke koleksimu untuk mulai merekam perjalanan waktunya."
+          icon={<CalendarDays size={24} />}
+        />
       ) : (
-        <div className="space-y-8 relative">
+        <div ref={listRef} className="space-y-8 relative">
+          {/* Scroll-drawn master timeline rail */}
+          <div className="absolute left-[11px] sm:left-[15px] top-3 bottom-3 w-[2px] rounded-full bg-[#111318]/12 dark:bg-white/12 overflow-hidden pointer-events-none">
+            {!isHemat && (
+              <motion.div
+                style={{ scaleY: lineScale }}
+                className="w-full h-full origin-top bg-gradient-to-b from-[#0047FF] via-[#38BDF8] to-[#FF6B1A]"
+              />
+            )}
+          </div>
+
           {grouped.map((g) => (
-            <section key={g.monthKey} className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-display font-bold text-amber-700 dark:text-amber-400">
+            <section key={g.monthKey} className="space-y-3 relative">
+              <motion.div
+                initial={isHemat ? false : { opacity: 0, x: -12 }}
+                whileInView={{ opacity: 1, x: 0 }}
+                viewport={{ once: true, amount: 'some' }}
+                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                className="pl-7 sm:pl-9 flex items-center gap-2 text-sm font-display font-extrabold text-[#0047FF] dark:text-[#5B8CFF]"
+              >
                 <CalendarDays size={16} />
                 <span>{g.label}</span>
-                <span className="text-xs font-mono font-normal text-slate-400">
-                  · {g.items.length} karakter
+                <span className="text-xs font-bold text-[#111318]/45 dark:text-white/45 tabular-nums">
+                  ({g.items.length})
                 </span>
-              </div>
+              </motion.div>
 
-              <div className="relative pl-6 sm:pl-8 space-y-3">
-                <div className="absolute left-2 sm:left-3 top-2 bottom-2 w-px bg-amber-300 dark:bg-amber-800/70" />
-                {g.items.map((c) => {
+              <div className="relative pl-7 sm:pl-9 space-y-3">
+                {g.items.map((c, idx) => {
                   const fm = fandoms.find((f) => f.id === c.fandomId);
                   return (
-                    <button
+                    <motion.button
                       key={c.id}
+                      initial={isHemat ? false : { opacity: 0, x: -18 }}
+                      whileInView={{ opacity: 1, x: 0 }}
+                      viewport={{ once: true, amount: 'some' }}
+                      transition={{
+                        ...getIntensityTransition(intensity, SPRING_BOUNCY),
+                        delay: Math.min(0.24, idx * 0.045),
+                      }}
                       onClick={() => openCharacter(c.id)}
-                      className="w-full relative flex items-center gap-4 p-4 rounded-2xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 text-left hover:-translate-y-0.5 transition-all"
+                      className="group w-full relative flex items-center gap-4 p-4 rounded-xl bg-[#EEF1F5]/92 dark:bg-[#1E2129]/92 text-left hover:opacity-95 transition-opacity"
                     >
-                      <span
-                        className="absolute -left-[22px] sm:-left-[26px] w-3 h-3 rounded-full ring-4 ring-[#F7F6F2] dark:ring-[#0F1117]"
-                        style={{ backgroundColor: c.themeColor }}
+                      {/* Dot lights up & scales when entering viewport */}
+                      <motion.span
+                        initial={isHemat ? false : { scale: 0.4, opacity: 0.3 }}
+                        whileInView={{ scale: 1, opacity: 1 }}
+                        viewport={{ once: true, amount: 'some' }}
+                        transition={{
+                          ...getIntensityTransition(intensity, SPRING_BOUNCY),
+                          delay: Math.min(0.2, idx * 0.04),
+                        }}
+                        className="absolute -left-[22px] sm:-left-[26px] w-3.5 h-3.5 rounded-full ring-4 ring-white dark:ring-[#101218]"
+                        style={{
+                          backgroundColor: c.themeColor,
+                        }}
                       />
                       <CharImage
                         src={c.avatarUrl || c.fullBodyUrl}
                         alt={c.name}
                         accent={c.themeColor}
-                        className="w-14 h-16 sm:w-16 sm:h-20 rounded-xl shrink-0"
+                        className="w-14 h-16 sm:w-16 sm:h-20 rounded-md shrink-0"
                         fit="contain"
                         position="object-bottom"
+                        lazy
+                        maxDim={240}
                       />
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="text-xs font-mono text-slate-400">{c.discoveredAt}</div>
-                        <div className="font-display font-bold text-base sm:text-lg text-slate-900 dark:text-white truncate">
+                        <div className="text-xs font-bold text-[#111318]/45 dark:text-white/45 tabular-nums">{c.discoveredAt}</div>
+                        <div className="font-display font-extrabold text-base sm:text-lg text-[#111318] dark:text-white truncate">
                           {c.name}
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        <div className="text-xs text-[#111318]/60 dark:text-white/60 truncate">
                           {fm?.name || 'Karakter Orisinal'}
-                          {c.occupation ? ` · ${c.occupation}` : ''}
+                          {c.occupation ? ` — ${c.occupation}` : ''}
                         </div>
                         {c.quote && (
                           <div
-                            className="text-xs italic line-clamp-1 mt-1"
+                            className="text-xs line-clamp-1 mt-1 font-medium"
                             style={{ color: c.themeColor }}
                           >
                             “{c.quote}”
@@ -98,15 +144,15 @@ export const TimelineView: React.FC = () => {
                         )}
                       </div>
                       <div
-                        className="hidden sm:block px-3 py-1 rounded-lg text-xs font-mono font-bold shrink-0"
+                        className="hidden sm:block px-3 py-1 rounded-md text-xs font-bold shrink-0 tabular-nums"
                         style={{
-                          backgroundColor: hexWithAlpha(c.themeColor, 0.12),
+                          backgroundColor: hexWithAlpha(c.themeColor, 0.14),
                           color: c.themeColor,
                         }}
                       >
                         {c.heightCm ? `${c.heightCm} cm` : '-'}
                       </div>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>

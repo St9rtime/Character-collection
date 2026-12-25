@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
-  ArrowDown,
   CheckSquare,
   Edit3,
+  FolderInput,
   Globe,
   Grid,
   Heart,
@@ -12,22 +14,377 @@ import {
   Library,
   Pin,
   Plus,
+  Ruler,
   Search,
   Square,
   Star,
   Tag,
   Trash2,
   X,
-  FolderInput,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { hexWithAlpha, readFileAsDataUrl } from '../lib/imageUtils';
+import { hexWithAlpha, prepareUploadedImage } from '../lib/imageUtils';
 import { uid } from '../lib/db';
-import type { CustomFieldDef, CustomFieldType, Fandom } from '../types';
-import { CharImage } from '../components/CharImage';
+import type { Character, CustomFieldDef, CustomFieldType, Fandom, MotionIntensity } from '../types';
+import { CharImage, decodeImageUrl, isImageDecoded, primeCharImageCache } from '../components/CharImage';
+import { Portal, useBodyScrollLock } from '../components/Portal';
+import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
+import { useVisibleAnimation } from '../lib/frameLoop';
+import { useLongPressBinder } from '../lib/useLongPress';
+import { SPRING_BOUNCY, SPRING_LIQUID, SPRING_SNAP, burstHeartConfetti } from '../lib/motionPresets';
+import { playClick, playDelete, playNav, playPop, playSheetClose, playSheetOpen } from '../lib/sound';
+
+const TiltCard: React.FC<{
+  disabled?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}> = ({ disabled, className = '', children }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const rafRef = useRef<number | null>(null);
+  const pendingRef = useRef<{ x: number; y: number; touch: boolean } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled || !ref.current) return;
+    pendingRef.current = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' };
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const p = pendingRef.current;
+      const el = ref.current;
+      if (!p || !el) return;
+      const rect = el.getBoundingClientRect();
+      const rx = (p.x - rect.left) / Math.max(1, rect.width);
+      const ry = (p.y - rect.top) / Math.max(1, rect.height);
+      el.style.setProperty('--tc-gx', `${(rx * 100).toFixed(1)}%`);
+      el.style.setProperty('--tc-gy', `${(ry * 100).toFixed(1)}%`);
+      el.style.setProperty('--tc-op', '1');
+      const px = rx - 0.5;
+      const py = ry - 0.5;
+      const mult = p.touch ? 6 : 10;
+      el.style.transform = `perspective(760px) translateY(-3px) rotateX(${(-py * mult).toFixed(2)}deg) rotateY(${(px * mult).toFixed(2)}deg) scale3d(1.018,1.018,1)`;
+    });
+  };
+
+  const handleLeave = () => {
+    pendingRef.current = null;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (!ref.current) return;
+    ref.current.style.setProperty('--tc-op', '0');
+    ref.current.style.transform = 'perspective(760px) translateY(0px) rotateX(0deg) rotateY(0deg) scale3d(1,1,1)';
+  };
+
+  return (
+    <div
+      ref={ref}
+      onPointerMove={handleMove}
+      onPointerDown={handleMove}
+      onPointerUp={(e) => {
+        if (e.pointerType === 'touch') handleLeave();
+      }}
+      onPointerCancel={handleLeave}
+      onPointerLeave={handleLeave}
+      className={`relative rounded-xl transition-transform duration-200 ease-out hover:will-change-transform active:will-change-transform ${className}`}
+    >
+      {children}
+      {!disabled && <div aria-hidden="true" className="tilt-sheen rounded-xl" />}
+    </div>
+  );
+};
 
 type ViewMode = 'grid' | 'list' | 'shelf';
 type SortMode = 'newest' | 'name' | 'rating' | 'height_desc' | 'height_asc';
+
+const FandomCoverImg: React.FC<{ src: string; alt: string; disabled?: boolean }> = ({
+  src,
+  alt,
+}) => {
+  const [loaded, setLoaded] = useState(() => isImageDecoded(src));
+
+  useEffect(() => {
+    if (isImageDecoded(src)) {
+      setLoaded(true);
+      return;
+    }
+    let alive = true;
+    decodeImageUrl(src).then(() => {
+      if (alive) setLoaded(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [src]);
+
+  return (
+    <div className="absolute inset-0 overflow-hidden">
+      {!loaded && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 skeleton-shimmer pointer-events-none"
+        />
+      )}
+      <img
+        src={src}
+        alt={alt}
+        decoding="async"
+        loading="eager"
+        referrerPolicy="no-referrer"
+        onLoad={() => setLoaded(true)}
+        className="relative w-full h-full object-cover transition-transform duration-200 group-hover:scale-105 opacity-100"
+      />
+    </div>
+  );
+};
+
+const FandomPortalCard = React.memo<{
+  fm: Fandom;
+  idx: number;
+  total: number;
+  count: number;
+  isHemat: boolean;
+  onOpen: (id: string) => void;
+  onTogglePin: (fm: Fandom) => void;
+  onMove: (idx: number, dir: -1 | 1) => void;
+  onEdit: (fm: Fandom) => void;
+  onDelete: (id: string) => void;
+}>(({ fm, idx, total, count, isHemat, onOpen, onTogglePin, onMove, onEdit, onDelete }) => (
+  <motion.article
+    initial={isHemat ? false : { opacity: 1, y: 10, scale: 0.985 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    transition={
+      isHemat
+        ? { duration: 0.1 }
+        : { ...SPRING_LIQUID, delay: Math.min(5, idx) * 0.025 }
+    }
+    className="group flex flex-col space-y-3"
+  >
+    <TiltCard disabled={isHemat}>
+      <motion.button
+        whileTap={isHemat ? undefined : { scale: 0.96 }}
+        transition={SPRING_BOUNCY}
+        onClick={() => {
+          playNav();
+          onOpen(fm.id);
+        }}
+        className="relative h-52 w-full rounded-lg overflow-hidden text-left shadow-sm"
+        style={{ backgroundColor: fm.color }}
+      >
+        {fm.coverUrl && <FandomCoverImg src={fm.coverUrl} alt={fm.name} disabled={isHemat} />}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
+        <div
+          className="absolute top-3 left-3 w-10 h-10 rounded-md flex items-center justify-center font-display font-extrabold text-sm text-white"
+          style={{ backgroundColor: fm.color }}
+        >
+          {fm.logoText}
+        </div>
+        <div className="absolute bottom-4 left-4 right-4 text-white">
+          <div className="text-xs text-white/80 font-medium tabular-nums">
+            {count} karakter{fm.pinned ? ' — disematkan' : ''}
+          </div>
+          <h3 className="font-display font-extrabold text-2xl tracking-tight leading-tight">
+            {fm.name}
+          </h3>
+        </div>
+      </motion.button>
+    </TiltCard>
+
+    <div className="space-y-2 flex-1 flex flex-col justify-between">
+      <p className="text-sm text-[#111318]/65 dark:text-white/65 line-clamp-2">
+        {fm.description || 'Belum ada deskripsi universe.'}
+      </p>
+      <div className="flex items-center justify-between pt-2 border-t border-[#111318]/10 dark:border-white/10">
+        <button
+          onClick={() => onOpen(fm.id)}
+          className="text-sm font-bold hover:underline"
+          style={{ color: fm.color }}
+        >
+          Buka album
+        </button>
+        <div className="flex items-center gap-0.5">
+          <button
+            onClick={() => onTogglePin(fm)}
+            className={`p-2 rounded-md ${fm.pinned ? 'text-[#FF6B1A]' : 'text-[#111318]/40 dark:text-white/40 hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129]'}`}
+            aria-label="Sematkan fandom"
+          >
+            <Pin size={14} />
+          </button>
+          <button
+            onClick={() => onMove(idx, -1)}
+            disabled={idx === 0}
+            className="p-2 rounded-md text-[#111318]/40 dark:text-white/40 hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129] disabled:opacity-25"
+            aria-label="Geser naik"
+          >
+            <ArrowUp size={14} />
+          </button>
+          <button
+            onClick={() => onMove(idx, 1)}
+            disabled={idx === total - 1}
+            className="p-2 rounded-md text-[#111318]/40 dark:text-white/40 hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129] disabled:opacity-25"
+            aria-label="Geser turun"
+          >
+            <ArrowDown size={14} />
+          </button>
+          <button
+            onClick={() => onEdit(fm)}
+            className="p-2 rounded-md text-[#111318]/55 dark:text-white/55 hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129]"
+            aria-label="Edit fandom"
+          >
+            <Edit3 size={14} />
+          </button>
+          {!fm.isSystem && (
+            <button
+              onClick={() => onDelete(fm.id)}
+              className="p-2 rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+              aria-label="Hapus fandom"
+            >
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  </motion.article>
+));
+
+const CollectionGridCard = React.memo<{
+  c: Character;
+  fandomName: string;
+  idx: number;
+  checked: boolean;
+  selectMode: boolean;
+  isHemat: boolean;
+  intensity: MotionIntensity;
+  bindQuickPreview: ReturnType<typeof useLongPressBinder<Character>>['bind'];
+  consumeQuickPreview: () => boolean;
+  onToggleSelect: (id: string) => void;
+  onOpenChar: (id: string, rect: DOMRect) => void;
+  onOpenRadial: (c: Character, clientX: number, clientY: number) => void;
+  onToggleFav: (id: string) => void;
+}>(({
+  c,
+  fandomName,
+  idx,
+  checked,
+  selectMode,
+  isHemat,
+  intensity,
+  bindQuickPreview,
+  consumeQuickPreview,
+  onToggleSelect,
+  onOpenChar,
+  onOpenRadial,
+  onToggleFav,
+}) => (
+  <motion.div
+    initial={isHemat ? false : { opacity: 1, y: 6, scale: 0.985 }}
+    animate={{ opacity: 1, y: 0, scale: 1 }}
+    transition={
+      isHemat
+        ? { duration: 0.08 }
+        : { duration: 0.18, ease: [0.22, 1, 0.36, 1], delay: Math.min(5, idx) * 0.02 }
+    }
+    whileTap={isHemat ? undefined : { scale: 0.96 }}
+    {...bindQuickPreview(c)}
+    onContextMenu={(e) => {
+      if (!selectMode) {
+        e.preventDefault();
+        onOpenRadial(c, e.clientX, e.clientY);
+      }
+    }}
+    onClick={(e) => {
+      if (consumeQuickPreview()) return;
+      if (selectMode) {
+        playClick();
+        onToggleSelect(c.id);
+      } else {
+        playClick();
+        onOpenChar(c.id, e.currentTarget.getBoundingClientRect());
+      }
+    }}
+    className="group cursor-pointer space-y-2.5 select-none"
+  >
+    <TiltCard disabled={isHemat}>
+      <div
+        className={`aspect-[3/4] w-full rounded-lg flex items-end justify-center pt-4 overflow-hidden relative ${
+          checked ? 'ring-4 ring-[#0047FF]' : ''
+        }`}
+        style={{ backgroundColor: c.themeColor }}
+      >
+        {/* Gleam sheen across rating 5 cards */}
+        {c.rating === 5 && !isHemat && (
+          <div
+            aria-hidden="true"
+            className="star5-gleam pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent z-10"
+          />
+        )}
+        <CharImage
+          src={c.fullBodyUrl || c.avatarUrl}
+          alt={c.name}
+          accent={c.themeColor}
+          fit="contain"
+          position="object-bottom"
+          transparentBg
+          lazy
+          maxDim={420}
+          className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+        {selectMode ? (
+          <motion.div
+            animate={{ scale: checked ? 1.12 : 1 }}
+            transition={SPRING_BOUNCY}
+            className="absolute top-2.5 left-2.5 w-7 h-7 rounded bg-white text-[#0047FF] flex items-center justify-center"
+          >
+            {checked ? <CheckSquare size={18} /> : <Square size={18} className="text-slate-400" />}
+          </motion.div>
+        ) : (
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.82 }}
+            transition={SPRING_BOUNCY}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              playPop();
+              if (!c.isFavorite) {
+                const r = e.currentTarget.getBoundingClientRect();
+                burstHeartConfetti(
+                  (r.left + r.width / 2) / window.innerWidth,
+                  (r.top + r.height / 2) / window.innerHeight,
+                  intensity
+                );
+              }
+              onToggleFav(c.id);
+            }}
+            className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-md flex items-center justify-center transition-colors ${
+              c.isFavorite ? 'bg-[#FF6B1A] text-white' : 'bg-white/90 text-[#111318]/60 hover:text-[#FF6B1A]'
+            }`}
+            aria-label="Favorit"
+          >
+            <Heart size={15} fill={c.isFavorite ? 'currentColor' : 'none'} />
+          </motion.button>
+        )}
+      </div>
+    </TiltCard>
+    <div className="space-y-0.5">
+      <div className="font-display font-bold text-base text-[#111318] dark:text-white truncate">
+        {c.name}
+      </div>
+      <div className="flex items-center justify-between text-xs text-[#111318]/55 dark:text-white/55">
+        <span className="truncate">{fandomName}</span>
+        <span className="inline-flex items-center gap-0.5 font-bold text-[#FF6B1A] tabular-nums shrink-0 ml-1">
+          <Star size={12} fill="currentColor" /> {c.rating}
+        </span>
+      </div>
+    </div>
+  </motion.div>
+));
 
 export const CollectionView: React.FC = () => {
   const {
@@ -36,6 +393,7 @@ export const CollectionView: React.FC = () => {
     selectedFandomId,
     setSelectedFandomId,
     openCharacter,
+    openQuickPreview,
     toggleFavorite,
     trashCharacters,
     bulkUpdateCharacters,
@@ -43,12 +401,15 @@ export const CollectionView: React.FC = () => {
     deleteFandom,
     reorderFandoms,
     startEditCharacter,
+    jumpToHeightCompare,
     pushToast,
   } = useApp();
+  const { isHemat, intensity } = useMotionPrefs();
 
-  // Album controls
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [query, setQuery] = useState('');
+  const [searchExpanded, setSearchExpanded] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [subFilter, setSubFilter] = useState('all');
   const [favOnly, setFavOnly] = useState(false);
   const [sortBy, setSortBy] = useState<SortMode>('newest');
@@ -56,14 +417,37 @@ export const CollectionView: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkTag, setBulkTag] = useState('');
   const [bulkTargetFandom, setBulkTargetFandom] = useState('');
+  const [quickChar, setQuickChar] = useState<Character | null>(null);
+  const [radialPos, setRadialPos] = useState<{ x: number; y: number } | null>(null);
+  const gridWrapRef = useRef<HTMLDivElement>(null);
+  const gridVisible = useVisibleAnimation(gridWrapRef);
 
-  // Fandom modal state
+  const openRadialMenu = useCallback((c: Character, clientX: number, clientY: number) => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 360;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 640;
+    // Clamp center so orbiting radial buttons never clip off 360px phone edges
+    const x = Math.max(96, Math.min(vw - 96, clientX));
+    const y = Math.max(132, Math.min(vh - 140, clientY));
+    setRadialPos({ x, y });
+    setQuickChar(c);
+    playSheetOpen();
+  }, []);
+
+  const { bind: bindQuickPreview, consumeTriggered: consumeQuickPreview } = useLongPressBinder<Character>(
+    (c) => {
+      playSheetOpen();
+      openQuickPreview(c.id);
+    },
+    { delay: 420, disabled: selectMode }
+  );
+
   const [fandomModalOpen, setFandomModalOpen] = useState(false);
   const [editingFandom, setEditingFandom] = useState<Fandom | null>(null);
   const [fmName, setFmName] = useState('');
+  const [fmNameShake, setFmNameShake] = useState(0);
   const [fmDesc, setFmDesc] = useState('');
   const [fmLogo, setFmLogo] = useState('');
-  const [fmColor, setFmColor] = useState('#0D9488');
+  const [fmColor, setFmColor] = useState('#0047FF');
   const [fmCover, setFmCover] = useState('');
   const [fmSubs, setFmSubs] = useState('');
   const [fmFields, setFmFields] = useState<CustomFieldDef[]>([]);
@@ -71,7 +455,7 @@ export const CollectionView: React.FC = () => {
   const [newFieldType, setNewFieldType] = useState<CustomFieldType>('text');
   const [newFieldOpts, setNewFieldOpts] = useState('');
 
-  const openFandomEditor = (fm?: Fandom) => {
+  const openFandomEditor = useCallback((fm?: Fandom) => {
     if (fm) {
       setEditingFandom(fm);
       setFmName(fm.name);
@@ -86,17 +470,20 @@ export const CollectionView: React.FC = () => {
       setFmName('');
       setFmDesc('');
       setFmLogo('');
-      setFmColor('#F97316');
+      setFmColor('#FF6B1A');
       setFmCover('');
       setFmSubs('Season 1, Faksi Utama');
       setFmFields([]);
     }
     setFandomModalOpen(true);
-  };
+  }, []);
 
   const handleSaveFandom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fmName.trim()) return;
+    if (!fmName.trim()) {
+      setFmNameShake((n) => n + 1);
+      return;
+    }
     const isNew = !editingFandom;
     const obj: Fandom = {
       id: editingFandom?.id || uid('fandom'),
@@ -120,17 +507,23 @@ export const CollectionView: React.FC = () => {
     pushToast({ text: isNew ? `Universe "${obj.name}" dibuat.` : `Universe "${obj.name}" diperbarui.`, kind: 'success' });
   };
 
-  const moveFandomOrder = async (idx: number, dir: -1 | 1) => {
+  const moveFandomOrder = useCallback(async (idx: number, dir: -1 | 1) => {
     const list = [...fandoms];
     const target = idx + dir;
     if (target < 0 || target >= list.length) return;
-    const tmp = list[idx];
-    list[idx] = list[target];
-    list[target] = tmp;
+    [list[idx], list[target]] = [list[target], list[idx]];
     await reorderFandoms(list.map((f) => f.id));
-  };
+  }, [fandoms, reorderFandoms]);
 
-  // Current fandom inside album view
+  const handleOpenFandom = useCallback((id: string) => {
+    setSubFilter('all');
+    setSelectedFandomId(id);
+  }, [setSelectedFandomId]);
+
+  const handleToggleFandomPin = useCallback((fm: Fandom) => {
+    void saveFandom({ ...fm, pinned: !fm.pinned });
+  }, [saveFandom]);
+
   const activeFandom =
     selectedFandomId && selectedFandomId !== 'all'
       ? fandoms.find((f) => f.id === selectedFandomId) || null
@@ -162,31 +555,72 @@ export const CollectionView: React.FC = () => {
     });
   }, [characters, selectedFandomId, query, subFilter, favOnly, sortBy]);
 
-  const toggleSelect = (id: string) => {
+  const PAGE_SIZE = 24;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [selectedFandomId, query, subFilter, favOnly, sortBy, viewMode]);
+
+  useEffect(() => {
+    if (visibleCount >= filteredChars.length) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(filteredChars.length, prev + PAGE_SIZE));
+        }
+      },
+      { rootMargin: '280px 0px' }
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, [visibleCount, filteredChars.length]);
+
+  const visibleChars = useMemo(
+    () => filteredChars.slice(0, visibleCount),
+    [filteredChars, visibleCount]
+  );
+
+  const toggleSelect = useCallback((id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
-  };
+  }, []);
 
-  // Fandom modal JSX shared
-  const FandomModal = fandomModalOpen ? (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-      onClick={() => setFandomModalOpen(false)}
-    >
-      <form
-        onSubmit={handleSaveFandom}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl"
-      >
+  useBodyScrollLock(fandomModalOpen || Boolean(quickChar && radialPos));
+
+  const FandomModal = (
+    <Portal>
+      <AnimatePresence>
+        {fandomModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/55"
+            onClick={() => setFandomModalOpen(false)}
+          >
+          <motion.form
+            initial={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 14 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 12 }}
+            transition={isHemat ? { duration: 0.12 } : SPRING_SNAP}
+            onSubmit={handleSaveFandom}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl liquid-glass-heavy liquid-glass-sheen p-6 space-y-4 shadow-2xl"
+          >
         <div className="flex items-center justify-between">
-          <h2 className="font-display font-bold text-xl text-slate-900 dark:text-white">
-            {editingFandom ? 'Edit Fandom / Universe' : 'Tambah Fandom / Universe'}
+          <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
+            {editingFandom ? 'Edit universe' : 'Tambah universe'}
           </h2>
           <button
             type="button"
             onClick={() => setFandomModalOpen(false)}
-            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-2 rounded-md hover:bg-[#EEF1F5] dark:hover:bg-[#14161B]"
           >
             <X size={18} />
           </button>
@@ -194,65 +628,71 @@ export const CollectionView: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <label className="sm:col-span-3 space-y-1">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Nama Universe</span>
+            <span className="text-xs font-semibold text-[#111318]/65 dark:text-white/65">Nama universe</span>
             <input
+              key={`fmname-${fmNameShake}`}
               value={fmName}
               onChange={(e) => setFmName(e.target.value)}
-              required
               placeholder="Mis. Aksara Langit"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+              className={`w-full px-3.5 py-2.5 rounded-xl bg-[#EEF1F5] dark:bg-[#14161B] border border-transparent input-glow text-sm ${
+                fmNameShake > 0 && !fmName.trim() ? 'input-shake' : ''
+              }`}
             />
           </label>
           <label className="space-y-1">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Logo (2-3)</span>
+            <span className="text-xs font-semibold text-[#111318]/65 dark:text-white/65">Logo (2–3)</span>
             <input
               value={fmLogo}
               onChange={(e) => setFmLogo(e.target.value)}
               maxLength={3}
               placeholder="AL"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm uppercase font-bold text-center"
+              className="w-full px-3.5 py-2.5 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-sm uppercase font-bold text-center"
             />
           </label>
         </div>
 
         <label className="block space-y-1">
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Deskripsi Singkat</span>
+          <span className="text-xs font-semibold text-[#111318]/65 dark:text-white/65">Deskripsi singkat</span>
           <textarea
             value={fmDesc}
             onChange={(e) => setFmDesc(e.target.value)}
             rows={2}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+            className="w-full px-3.5 py-2.5 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-sm"
           />
         </label>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
           <label className="space-y-1">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Warna Tema</span>
+            <span className="text-xs font-semibold text-[#111318]/65 dark:text-white/65">Warna tema</span>
             <div className="flex items-center gap-2">
               <input
                 type="color"
                 value={fmColor}
                 onChange={(e) => setFmColor(e.target.value)}
-                className="w-10 h-10 rounded-lg border-0 bg-transparent cursor-pointer"
+                className="w-10 h-10 rounded-md border-0 bg-transparent cursor-pointer"
               />
               <input
                 value={fmColor}
                 onChange={(e) => setFmColor(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono"
+                className="flex-1 px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-sm font-mono"
               />
             </div>
           </label>
           <div className="space-y-1">
-            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">Sampul Universe</span>
-            <label className="flex items-center justify-center min-h-[42px] px-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
-              {fmCover ? 'Ganti Gambar Sampul' : 'Unggah Gambar Sampul'}
+            <span className="text-xs font-semibold text-[#111318]/65 dark:text-white/65 block">Sampul universe</span>
+            <label className="flex items-center justify-center min-h-[42px] px-3 rounded-md border border-dashed border-[#111318]/25 dark:border-white/25 text-xs font-semibold cursor-pointer hover:bg-[#EEF1F5] dark:hover:bg-[#14161B]">
+              {fmCover ? 'Ganti gambar sampul' : 'Unggah gambar sampul'}
               <input
                 type="file"
                 accept="image/*"
                 className="hidden"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
-                  if (f) setFmCover(await readFileAsDataUrl(f));
+                  if (f) {
+                    const { url, thumb420, thumb200 } = await prepareUploadedImage(f);
+                    void primeCharImageCache(url, thumb420, thumb200);
+                    setFmCover(url);
+                  }
                 }}
               />
             </label>
@@ -260,33 +700,32 @@ export const CollectionView: React.FC = () => {
         </div>
 
         <label className="block space-y-1">
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Sub-Kategori (pisahkan dengan koma — mis. Season 1, Faksi Timur, Tim A)
+          <span className="text-xs font-semibold text-[#111318]/65 dark:text-white/65">
+            Sub-kategori (pisahkan koma)
           </span>
           <input
             value={fmSubs}
             onChange={(e) => setFmSubs(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+            className="w-full px-3.5 py-2.5 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-sm"
           />
         </label>
 
-        {/* Per-fandom custom fields */}
-        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-          <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-            Kolom Khusus Universe (mis. Elemen, Pangkat)
+        <div className="pt-3 border-t border-[#111318]/10 dark:border-white/10 space-y-2.5">
+          <div className="text-xs font-bold text-[#111318] dark:text-white">
+            Kolom khusus universe
           </div>
           {fmFields.map((fd, i) => (
-            <div key={fd.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-sm">
+            <div key={fd.id} className="flex items-center justify-between gap-2 px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-sm">
               <span className="font-medium truncate">
                 {fd.label}{' '}
-                <span className="text-xs text-slate-400">
+                <span className="text-xs opacity-60">
                   ({fd.type}{fd.options?.length ? `: ${fd.options.join(', ')}` : ''})
                 </span>
               </span>
               <button
                 type="button"
                 onClick={() => setFmFields((prev) => prev.filter((_, idx) => idx !== i))}
-                className="text-rose-500 p-1"
+                className="text-rose-600 p-1"
               >
                 <Trash2 size={14} />
               </button>
@@ -297,12 +736,12 @@ export const CollectionView: React.FC = () => {
               value={newFieldLabel}
               onChange={(e) => setNewFieldLabel(e.target.value)}
               placeholder="Nama kolom"
-              className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+              className="px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-xs"
             />
             <select
               value={newFieldType}
               onChange={(e) => setNewFieldType(e.target.value as CustomFieldType)}
-              className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+              className="px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-xs"
             >
               <option value="text">Teks</option>
               <option value="number">Angka</option>
@@ -333,216 +772,104 @@ export const CollectionView: React.FC = () => {
                 setNewFieldLabel('');
                 setNewFieldOpts('');
               }}
-              className="px-3 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold"
+              className="px-3 py-2 rounded-md bg-[#111318] dark:bg-white text-white dark:text-[#111318] text-xs font-bold"
             >
-              + Tambah Kolom
+              Tambah kolom
             </button>
           </div>
           {newFieldType === 'select' && (
             <input
               value={newFieldOpts}
               onChange={(e) => setNewFieldOpts(e.target.value)}
-              placeholder="Opsi pilihan (pisahkan koma, mis. Api, Air, Angin)"
-              className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+              placeholder="Opsi pilihan (pisahkan koma)"
+              className="w-full px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#14161B] text-xs"
             />
           )}
         </div>
 
-        <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+        <div className="flex justify-end gap-2 pt-3 border-t border-[#111318]/10 dark:border-white/10">
           <button
             type="button"
             onClick={() => setFandomModalOpen(false)}
-            className="min-h-[42px] px-4 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300"
+            className="min-h-[42px] px-4 rounded-md text-sm font-semibold text-[#111318]/60 dark:text-white/60"
           >
             Batal
           </button>
-          <button
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             type="submit"
-            className="min-h-[42px] px-5 rounded-xl text-sm font-semibold text-white bg-orange-600 hover:bg-orange-700"
+            className="min-h-[42px] px-5 rounded-md text-sm font-bold text-white bg-[#0047FF] hover:opacity-90"
           >
-            Simpan Universe
-          </button>
+            Simpan universe
+          </motion.button>
         </div>
-      </form>
-    </div>
-  ) : null;
+      </motion.form>
+    </motion.div>
+      )}
+      </AnimatePresence>
+    </Portal>
+  );
 
-  // === PORTAL SELECTION SCREEN (Mandatory entry!) ===
+  // === EDITORIAL PORTAL SELECTION SCREEN ===
   if (selectedFandomId === null) {
     return (
-      <div className="space-y-6 anim-pop">
+      <div className="space-y-8">
         <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-orange-600 dark:text-orange-400">
-              Portal Universe
-            </p>
-            <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white text-balance">
-              Pilih Fandom atau Universe
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Setiap universe memiliki tema warna, sub-kategori, dan kolom khusus sendiri.
+          <div className="space-y-1.5">
+            <AnimatedTitle text="Pilih universe" />
+            <p className="text-sm text-[#111318]/60 dark:text-white/60">
+              Setiap universe punya tema warna, sub-kategori, dan kolom khusus sendiri.
             </p>
           </div>
-          <button
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={() => openFandomEditor()}
-            className="min-h-[44px] px-4 rounded-xl bg-orange-600 text-white text-sm font-semibold flex items-center gap-2 hover:bg-orange-700 active:scale-95 transition-all"
+            className="group min-h-[42px] px-4 rounded-md bg-[#0047FF] text-white text-sm font-bold flex items-center gap-1.5 hover:opacity-90"
           >
-            <Plus size={16} /> Tambah Fandom
-          </button>
+            <Plus size={16} className="transition-transform duration-200 group-hover:rotate-45" /> Tambah universe
+          </motion.button>
         </div>
 
-        {/* All Universe Portal Banner */}
-        <button
+        {/* All Universe Feature Strip */}
+        <motion.button
+          whileTap={isHemat ? undefined : { scale: 0.985 }}
           onClick={() => {
             setSubFilter('all');
             setSelectedFandomId('all');
           }}
-          className="w-full rounded-3xl p-6 sm:p-7 text-left text-white relative overflow-hidden group transition-transform hover:-translate-y-0.5"
-          style={{
-            background: 'linear-gradient(125deg, #1E293B 0%, #334155 55%, #0F766E 100%)',
-          }}
+          className="w-full rounded-lg px-6 sm:px-8 py-6 text-left bg-[#111318] dark:bg-[#0047FF] text-white flex flex-wrap items-center justify-between gap-4 hover:opacity-95 transition-opacity"
         >
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-white/80">
-                <Globe size={15} />
-                <span>Lintas Dunia</span>
-              </div>
-              <h2 className="font-display font-extrabold text-2xl sm:text-3xl tracking-tight">
-                Semua Universe
-              </h2>
-              <p className="text-sm text-white/80 max-w-lg">
-                Jelajahi, cari, dan filter seluruh karakter dari semua fandom sekaligus dalam satu album.
-              </p>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-semibold text-white/75">
+              <Globe size={15} />
+              <span>Indeks gabungan</span>
             </div>
-            <div className="text-right">
-              <div className="font-display font-extrabold text-4xl tabular-nums">
-                {characters.length}
-              </div>
-              <div className="text-xs text-white/80">Total Karakter</div>
-            </div>
+            <h2 className="font-display font-extrabold text-2xl sm:text-3xl tracking-tight">
+              Semua universe
+            </h2>
           </div>
-        </button>
+          <div className="font-display font-extrabold text-4xl sm:text-5xl tabular-nums leading-none">
+            {characters.length}
+          </div>
+        </motion.button>
 
-        {/* Individual Fandom Portal Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-          {fandoms.map((fm, idx) => {
-            const count = characters.filter((c) => c.fandomId === fm.id).length;
-            return (
-              <article
-                key={fm.id}
-                className="group rounded-3xl overflow-hidden bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 flex flex-col hover:-translate-y-0.5 transition-all"
-              >
-                <button
-                  onClick={() => {
-                    setSubFilter('all');
-                    setSelectedFandomId(fm.id);
-                  }}
-                  className="relative h-44 w-full overflow-hidden text-left"
-                  style={{
-                    background: `linear-gradient(135deg, ${fm.color}, ${hexWithAlpha(fm.color, 0.7)})`,
-                  }}
-                >
-                  {fm.coverUrl && (
-                    <img
-                      src={fm.coverUrl}
-                      alt={fm.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    />
-                  )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent" />
-                  <div className="absolute top-3 left-3 flex items-center gap-2">
-                    <div
-                      className="w-11 h-11 rounded-2xl flex items-center justify-center font-display font-extrabold text-sm text-white shadow-lg border border-white/25"
-                      style={{ backgroundColor: fm.color }}
-                    >
-                      {fm.logoText}
-                    </div>
-                  </div>
-                  <div className="absolute bottom-3.5 left-4 right-4 text-white">
-                    <div className="text-xs text-white/80 font-medium">
-                      {count} karakter
-                      {fm.pinned ? ' · Disematkan' : ''}
-                    </div>
-                    <h3 className="font-display font-extrabold text-2xl tracking-tight leading-tight">
-                      {fm.name}
-                    </h3>
-                  </div>
-                </button>
-
-                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                  <div className="space-y-2">
-                    <p className="text-sm text-slate-600 dark:text-slate-300 line-clamp-2">
-                      {fm.description || 'Belum ada deskripsi universe.'}
-                    </p>
-                    {fm.subCategories.length > 0 && (
-                      <div className="text-xs text-slate-500 dark:text-slate-400">
-                        {fm.subCategories.join(' · ')}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-                    <button
-                      onClick={() => {
-                        setSubFilter('all');
-                        setSelectedFandomId(fm.id);
-                      }}
-                      className="text-sm font-bold hover:underline"
-                      style={{ color: fm.color }}
-                    >
-                      Masuk Portal →
-                    </button>
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        onClick={() => saveFandom({ ...fm, pinned: !fm.pinned })}
-                        className={`p-2 rounded-lg transition-colors ${
-                          fm.pinned ? 'text-amber-500 bg-amber-50 dark:bg-amber-950/40' : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                        title={fm.pinned ? 'Lepas sematan' : 'Sematkan'}
-                        aria-label="Sematkan fandom"
-                      >
-                        <Pin size={14} />
-                      </button>
-                      <button
-                        onClick={() => moveFandomOrder(idx, -1)}
-                        disabled={idx === 0}
-                        className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
-                        aria-label="Geser naik"
-                      >
-                        <ArrowUp size={14} />
-                      </button>
-                      <button
-                        onClick={() => moveFandomOrder(idx, 1)}
-                        disabled={idx === fandoms.length - 1}
-                        className="p-2 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30"
-                        aria-label="Geser turun"
-                      >
-                        <ArrowDown size={14} />
-                      </button>
-                      <button
-                        onClick={() => openFandomEditor(fm)}
-                        className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        aria-label="Edit fandom"
-                      >
-                        <Edit3 size={14} />
-                      </button>
-                      {!fm.isSystem && (
-                        <button
-                          onClick={() => deleteFandom(fm.id)}
-                          className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                          aria-label="Hapus fandom"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+        {/* Portal Cover Plates */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+          {fandoms.map((fm, idx) => (
+            <FandomPortalCard
+              key={fm.id}
+              fm={fm}
+              idx={idx}
+              total={fandoms.length}
+              count={characters.filter((c) => c.fandomId === fm.id).length}
+              isHemat={isHemat}
+              onOpen={handleOpenFandom}
+              onTogglePin={handleToggleFandomPin}
+              onMove={moveFandomOrder}
+              onEdit={openFandomEditor}
+              onDelete={deleteFandom}
+            />
+          ))}
         </div>
 
         {FandomModal}
@@ -550,170 +877,228 @@ export const CollectionView: React.FC = () => {
     );
   }
 
-  // === CHARACTER ALBUM VIEW ===
-  const accent = activeFandom?.color || '#F97316';
+  // === EDITORIAL ALBUM VIEW ===
+  const accent = activeFandom?.color || '#0047FF';
   return (
-    <div className="space-y-5 anim-slide">
-      {/* Album Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
           <button
             onClick={() => {
               setSelectedFandomId(null);
               setSelectMode(false);
               setSelectedIds([]);
             }}
-            className="min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-sm font-semibold flex items-center gap-1.5 shrink-0"
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#111318]/65 dark:text-white/65 hover:text-[#111318] dark:hover:text-white"
           >
-            <ArrowLeft size={16} /> Portal
+            <ArrowLeft size={16} /> Semua portal
           </button>
-          <div className="min-w-0">
-            <h1 className="font-display font-extrabold text-2xl sm:text-3xl tracking-tight text-slate-900 dark:text-white truncate">
-              {activeFandom ? activeFandom.name : 'Semua Universe'}
-            </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {filteredChars.length} karakter ditampilkan
-            </p>
-          </div>
+          <AnimatedTitle text={activeFandom ? activeFandom.name : 'Semua universe'} accentColor={accent} />
         </div>
-
         <div className="flex items-center gap-2">
           {activeFandom && (
-            <button
+            <motion.button
+              whileTap={isHemat ? undefined : { scale: 0.96 }}
               onClick={() => openFandomEditor(activeFandom)}
-              className="min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold flex items-center gap-1.5"
             >
-              <Edit3 size={14} /> Tema Fandom
-            </button>
+              <Edit3 size={14} /> Edit tema
+            </motion.button>
           )}
-          <button
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={() =>
               startEditCharacter(null, activeFandom ? { fandomId: activeFandom.id } : undefined)
             }
-            className="min-h-[42px] px-4 rounded-xl text-white text-sm font-semibold flex items-center gap-1.5"
+            className="group min-h-[42px] px-4 rounded-md text-white text-sm font-bold flex items-center gap-1.5"
             style={{ backgroundColor: accent }}
           >
-            <Plus size={16} /> Tambah
-          </button>
+            <Plus size={16} className="transition-transform duration-200 group-hover:rotate-45" /> Tambah karakter
+          </motion.button>
         </div>
       </div>
 
-      {/* Sub-category filter bar */}
       {activeFandom && activeFandom.subCategories.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto soft-scroll pb-1">
-          <button
-            onClick={() => setSubFilter('all')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-              subFilter === 'all' ? 'text-white' : 'bg-white dark:bg-[#171A24] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-            }`}
-            style={subFilter === 'all' ? { backgroundColor: accent } : undefined}
+        <LayoutGroup id={`subfilter-${activeFandom.id}`}>
+          <motion.div
+            layoutScroll
+            className="relative isolate flex items-center gap-1.5 overflow-x-auto soft-scroll p-1 rounded-2xl glass-chip"
           >
-            Semua
-          </button>
-          {activeFandom.subCategories.map((sub) => (
-            <button
-              key={sub}
-              onClick={() => setSubFilter(sub)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                subFilter === sub ? 'text-white' : 'bg-white dark:bg-[#171A24] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
-              }`}
-              style={subFilter === sub ? { backgroundColor: accent } : undefined}
-            >
-              {sub}
-            </button>
-          ))}
-        </div>
+            {['all', ...activeFandom.subCategories].map((sub) => {
+              const act = subFilter === sub;
+              return (
+                <button
+                  key={sub}
+                  type="button"
+                  onClick={() => {
+                    playPop();
+                    setSubFilter(sub);
+                  }}
+                  className={`relative py-2 px-3.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-colors ${
+                    act ? 'text-white' : 'text-[#111318]/65 dark:text-white/65 hover:text-[#111318] dark:hover:text-white'
+                  }`}
+                >
+                  {act && (
+                    <motion.span
+                      layoutId="subfilter-pill"
+                      transition={SPRING_LIQUID}
+                      className="absolute inset-0 z-0 pointer-events-none rounded-xl liquid-drop-pill"
+                      style={{ backgroundColor: accent }}
+                    />
+                  )}
+                  <span className="relative z-10">{sub === 'all' ? 'Semua' : sub}</span>
+                </button>
+              );
+            })}
+          </motion.div>
+        </LayoutGroup>
       )}
 
-      {/* Search, Sort, View Mode & Multi-Select Toolbar */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="flex-1 min-w-[200px] relative">
-          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari nama, julukan, tag…"
-            className="w-full min-h-[42px] pl-10 pr-3 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-sm focus:outline-none"
-          />
-        </div>
-
+      {/* Search & Controls */}
+      <div className="flex flex-wrap items-center gap-2">
+        {searchExpanded || query ? (
+          <motion.div
+            initial={isHemat ? false : { scaleX: 0.65, opacity: 0.7 }}
+            animate={{ scaleX: 1, opacity: 1 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="flex-1 min-w-[200px] relative origin-left"
+          >
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#0047FF] dark:text-[#7BA4FF] pointer-events-none" />
+            <input
+              ref={searchInputRef}
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onBlur={() => {
+                if (!query.trim()) setSearchExpanded(false);
+              }}
+              placeholder="Cari nama atau tag…"
+              className="w-full min-h-[42px] pl-10 pr-9 rounded-xl bg-[#EEF1F5] dark:bg-[#1E2129] border border-transparent input-glow text-sm"
+            />
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setQuery('');
+                setSearchExpanded(false);
+              }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md opacity-60 hover:opacity-100"
+              aria-label="Tutup pencarian"
+            >
+              <X size={14} />
+            </button>
+          </motion.div>
+        ) : (
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
+            onClick={() => {
+              playClick();
+              setSearchExpanded(true);
+              window.setTimeout(() => searchInputRef.current?.focus(), 40);
+            }}
+            className="min-h-[42px] px-3.5 rounded-xl glass-btn text-[#111318] dark:text-white text-xs font-bold inline-flex items-center gap-1.5"
+            aria-label="Buka kolom pencarian"
+          >
+            <Search size={15} />
+            <span>Cari</span>
+          </motion.button>
+        )}
         <select
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SortMode)}
-          className="min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-xs font-semibold"
+          className="min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold"
         >
           <option value="newest">Terbaru</option>
-          <option value="name">Nama (A-Z)</option>
-          <option value="rating">Rating Tertinggi</option>
+          <option value="name">Nama (A–Z)</option>
+          <option value="rating">Rating tertinggi</option>
           <option value="height_desc">Tertinggi</option>
           <option value="height_asc">Terpendek</option>
         </select>
-
-        <button
-          onClick={() => setFavOnly((v) => !v)}
-          className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${
-            favOnly
-              ? 'bg-amber-500 text-white border-amber-500'
-              : 'bg-white dark:bg-[#171A24] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
+        <motion.button
+          animate={favOnly && !isHemat ? { scale: [1, 1.1, 1] } : { scale: 1 }}
+          whileTap={isHemat ? undefined : { scale: 0.96 }}
+          transition={{ duration: 0.18, ease: 'easeOut' }}
+          onClick={() => {
+            playPop();
+            setFavOnly((v) => !v);
+          }}
+          className={`min-h-[42px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+            favOnly ? 'bg-[#FF6B1A] text-white liquid-drop-pill' : 'glass-btn text-[#111318] dark:text-white'
           }`}
         >
           <Heart size={14} fill={favOnly ? 'currentColor' : 'none'} /> Favorit
-        </button>
-
-        <button
+        </motion.button>
+        <motion.button
+          whileTap={isHemat ? undefined : { scale: 0.96 }}
           onClick={() => {
             setSelectMode((v) => !v);
             setSelectedIds([]);
           }}
-          className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 ${
-            selectMode
-              ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-transparent'
-              : 'bg-white dark:bg-[#171A24] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
+          className={`min-h-[42px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+            selectMode ? 'bg-[#111318] dark:bg-white text-white dark:text-[#111318]' : 'glass-btn text-[#111318] dark:text-white'
           }`}
         >
           <CheckSquare size={14} /> Pilih
-        </button>
-
-        <div className="flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-slate-800">
-          {([
-            ['grid', Grid, 'Grid'],
-            ['list', LayoutList, 'Daftar'],
-            ['shelf', Library, 'Rak'],
-          ] as const).map(([m, Icon, lbl]) => (
-            <button
-              key={m}
-              onClick={() => setViewMode(m)}
-              className={`min-h-[34px] px-2.5 rounded-lg flex items-center gap-1 text-xs font-semibold transition-colors ${
-                viewMode === m
-                  ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-              aria-label={`Tampilan ${lbl}`}
-              title={lbl}
-            >
-              <Icon size={15} />
-            </button>
-          ))}
-        </div>
+        </motion.button>
+        <LayoutGroup id="collection-viewmode">
+          <div className="relative isolate flex items-center p-0.5 rounded-xl glass-chip">
+            {([
+              ['grid', Grid, 'Grid'],
+              ['list', LayoutList, 'Daftar'],
+              ['shelf', Library, 'Rak'],
+            ] as const).map(([m, Icon, lbl]) => {
+              const active = viewMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    playPop();
+                    setViewMode(m);
+                  }}
+                  className={`relative min-h-[36px] px-2.5 rounded-lg flex items-center transition-colors ${
+                    active
+                      ? 'text-[#111318] dark:text-white'
+                      : 'text-[#111318]/55 dark:text-white/55 hover:text-[#111318] dark:hover:text-white'
+                  }`}
+                  aria-label={`Tampilan ${lbl}`}
+                  title={lbl}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="viewmode-pill"
+                      transition={SPRING_LIQUID}
+                      className="absolute inset-0 z-0 pointer-events-none rounded-lg bg-white dark:bg-[#14161B] shadow-sm"
+                    />
+                  )}
+                  <Icon size={15} className="relative z-10" />
+                </button>
+              );
+            })}
+          </div>
+        </LayoutGroup>
       </div>
 
       {/* Bulk Edit Bar */}
-      {selectMode && selectedIds.length > 0 && (
-        <div className="p-3.5 rounded-2xl bg-slate-900 dark:bg-slate-800 text-white flex flex-wrap items-center gap-2.5">
-          <span className="text-xs font-bold mr-1">
-            {selectedIds.length} dipilih
-          </span>
+      <AnimatePresence>
+        {selectMode && selectedIds.length > 0 && (
+          <motion.div
+            initial={isHemat ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={isHemat ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="p-3.5 rounded-lg bg-[#111318] dark:bg-[#1E2129] text-white flex flex-wrap items-center gap-2.5"
+          >
+          <span className="text-xs font-bold mr-1 tabular-nums">{selectedIds.length} dipilih</span>
           <div className="flex items-center gap-1.5">
             <select
               value={bulkTargetFandom}
               onChange={(e) => setBulkTargetFandom(e.target.value)}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-900 text-xs text-white border border-slate-700"
+              className="px-2.5 py-1.5 rounded bg-white/10 text-xs text-white"
             >
-              <option value="">Pindah ke Fandom…</option>
+              <option value="">Pindah ke universe</option>
               {fandoms.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
+                <option key={f.id} value={f.id} className="text-black">{f.name}</option>
               ))}
             </select>
             <button
@@ -722,13 +1107,13 @@ export const CollectionView: React.FC = () => {
                 await bulkUpdateCharacters(
                   selectedIds,
                   (c) => ({ ...c, fandomId: bulkTargetFandom, subCategory: '' }),
-                  `Memindahkan ${selectedIds.length} karakter ke fandom lain`
+                  `Memindahkan ${selectedIds.length} karakter ke universe lain`
                 );
                 setBulkTargetFandom('');
                 setSelectedIds([]);
                 setSelectMode(false);
               }}
-              className="px-2.5 py-1.5 rounded-lg bg-blue-500 text-xs font-semibold disabled:opacity-40 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded bg-[#0047FF] text-xs font-bold disabled:opacity-40 flex items-center gap-1"
             >
               <FolderInput size={13} /> Pindah
             </button>
@@ -737,8 +1122,8 @@ export const CollectionView: React.FC = () => {
             <input
               value={bulkTag}
               onChange={(e) => setBulkTag(e.target.value)}
-              placeholder="Tambah tag…"
-              className="w-28 px-2.5 py-1.5 rounded-lg bg-slate-800 dark:bg-slate-900 text-xs text-white border border-slate-700"
+              placeholder="Tambah tag"
+              className="w-28 px-2.5 py-1.5 rounded bg-white/10 text-xs text-white placeholder:text-white/50"
             />
             <button
               disabled={!bulkTag.trim()}
@@ -747,11 +1132,11 @@ export const CollectionView: React.FC = () => {
                 await bulkUpdateCharacters(
                   selectedIds,
                   (c) => ({ ...c, tags: Array.from(new Set([...c.tags, t])) }),
-                  `Menambah tag #${t} ke ${selectedIds.length} karakter`
+                  `Menambah tag ${t} ke ${selectedIds.length} karakter`
                 );
                 setBulkTag('');
               }}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-500 text-xs font-semibold disabled:opacity-40 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded bg-[#2BB673] text-xs font-bold disabled:opacity-40 flex items-center gap-1"
             >
               <Tag size={13} /> Tambah
             </button>
@@ -762,133 +1147,105 @@ export const CollectionView: React.FC = () => {
               setSelectedIds([]);
               setSelectMode(false);
             }}
-            className="ml-auto px-3 py-1.5 rounded-lg bg-rose-600 text-xs font-semibold flex items-center gap-1"
+            className="group ml-auto px-3 py-1.5 rounded bg-rose-600 text-xs font-bold flex items-center gap-1"
           >
-            <Trash2 size={13} /> Hapus
+            <Trash2 size={13} className="icon-trash-hover" /> Hapus
           </button>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Character Listing */}
+      {/* Character Plates */}
       {filteredChars.length === 0 ? (
-        <div className="py-16 text-center rounded-3xl bg-white dark:bg-[#171A24] border border-dashed border-slate-300 dark:border-slate-700 space-y-3">
-          <p className="text-slate-600 dark:text-slate-300 font-medium">
-            Belum ada karakter di tampilan ini.
-          </p>
-          <button
-            onClick={() =>
-              startEditCharacter(null, activeFandom ? { fandomId: activeFandom.id } : undefined)
-            }
-            className="px-4 py-2.5 rounded-xl text-white text-sm font-semibold"
-            style={{ backgroundColor: accent }}
-          >
-            + Tambah Karakter Pertama
-          </button>
-        </div>
+        <EmptyStateIllustration
+          icon={<Search size={24} />}
+          title="Belum ada karakter di tampilan ini."
+          subtitle="Tambah karakter baru atau ubah kata kunci pencarian dan filter."
+          action={
+            <motion.button
+              whileTap={isHemat ? undefined : { scale: 0.96 }}
+              onClick={() =>
+                startEditCharacter(null, activeFandom ? { fandomId: activeFandom.id } : undefined)
+              }
+              className="px-4 py-2.5 rounded-md text-white text-sm font-bold"
+              style={{ backgroundColor: accent }}
+            >
+              Tambah karakter pertama
+            </motion.button>
+          }
+        />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-4">
-          {filteredChars.map((c) => {
+        <div
+          ref={gridWrapRef}
+          data-offscreen={!gridVisible ? 'true' : undefined}
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-5"
+        >
+          {visibleChars.map((c, idx) => {
             const fm = fandoms.find((f) => f.id === c.fandomId);
-            const checked = selectedIds.includes(c.id);
             return (
-              <div
+              <CollectionGridCard
                 key={c.id}
-                onClick={() => (selectMode ? toggleSelect(c.id) : openCharacter(c.id))}
-                className={`group relative rounded-2xl overflow-hidden bg-white dark:bg-[#171A24] border cursor-pointer transition-all hover:-translate-y-0.5 ${
-                  checked
-                    ? 'border-blue-500 ring-2 ring-blue-500/30'
-                    : 'border-slate-200/80 dark:border-slate-800'
-                }`}
-              >
-                <div
-                  className="aspect-[3/4] w-full flex items-end justify-center pt-3 overflow-hidden relative"
-                  style={{
-                    background: `linear-gradient(180deg, ${hexWithAlpha(c.themeColor, 0.08)}, ${hexWithAlpha(c.themeColor, 0.2)})`,
-                  }}
-                >
-                  <CharImage
-                    src={c.fullBodyUrl || c.avatarUrl}
-                    alt={c.name}
-                    accent={c.themeColor}
-                    fit="contain"
-                    position="object-bottom"
-                    className="h-full w-full transition-transform duration-300 group-hover:scale-105"
-                  />
-                  {selectMode && (
-                    <div className="absolute top-2.5 left-2.5 w-7 h-7 rounded-lg bg-white/90 dark:bg-slate-900/90 flex items-center justify-center text-blue-600 shadow">
-                      {checked ? <CheckSquare size={18} /> : <Square size={18} className="text-slate-400" />}
-                    </div>
-                  )}
-                  {!selectMode && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleFavorite(c.id);
-                      }}
-                      className={`absolute top-2.5 right-2.5 w-9 h-9 rounded-xl backdrop-blur-md flex items-center justify-center transition-colors ${
-                        c.isFavorite ? 'bg-amber-400/90 text-slate-950' : 'bg-white/75 dark:bg-slate-900/70 text-slate-500'
-                      }`}
-                      aria-label="Favorit"
-                    >
-                      <Heart size={15} fill={c.isFavorite ? 'currentColor' : 'none'} />
-                    </button>
-                  )}
-                </div>
-                <div className="p-3.5 space-y-1">
-                  <div className="font-display font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate">
-                    {c.name}
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                    <span className="truncate">{fm?.name || 'Orisinal'}</span>
-                    <span className="flex items-center gap-0.5 font-mono tabular-nums text-amber-500 shrink-0 ml-1">
-                      <Star size={12} fill="currentColor" /> {c.rating}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 truncate">
-                    {c.heightCm ? `${c.heightCm} cm` : 'Tinggi belum diisi'}
-                    {c.subCategory ? ` · ${c.subCategory}` : ''}
-                  </div>
-                </div>
-              </div>
+                c={c}
+                fandomName={fm?.name || 'Karakter Orisinal'}
+                idx={idx}
+                checked={selectedIds.includes(c.id)}
+                selectMode={selectMode}
+                isHemat={isHemat}
+                intensity={intensity}
+                bindQuickPreview={bindQuickPreview}
+                consumeQuickPreview={consumeQuickPreview}
+                onToggleSelect={toggleSelect}
+                onOpenChar={openCharacter}
+                onOpenRadial={openRadialMenu}
+                onToggleFav={toggleFavorite}
+              />
             );
           })}
         </div>
       ) : viewMode === 'list' ? (
-        <div className="rounded-2xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
-          {filteredChars.map((c) => {
+        <div className="divide-y divide-[#111318]/10 dark:divide-white/10 border-y border-[#111318]/10 dark:border-white/10">
+          {visibleChars.map((c) => {
             const fm = fandoms.find((f) => f.id === c.fandomId);
             const checked = selectedIds.includes(c.id);
             return (
               <div
                 key={c.id}
-                onClick={() => (selectMode ? toggleSelect(c.id) : openCharacter(c.id))}
-                className="flex items-center gap-3.5 p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors"
+                {...bindQuickPreview(c)}
+                onClick={(e) => {
+                  if (consumeQuickPreview()) return;
+                  if (selectMode) toggleSelect(c.id);
+                  else openCharacter(c.id, e.currentTarget.getBoundingClientRect());
+                }}
+                className="flex items-center gap-4 py-3.5 hover:bg-[#EEF1F5]/50 dark:hover:bg-[#1E2129]/60 px-2 cursor-pointer transition-colors select-none kk-cv-auto"
               >
                 {selectMode && (
-                  <div className="text-blue-600">
-                    {checked ? <CheckSquare size={18} /> : <Square size={18} className="text-slate-400" />}
+                  <div className="text-[#0047FF]">
+                    {checked ? <CheckSquare size={18} /> : <Square size={18} className="opacity-40" />}
                   </div>
                 )}
-                <CharImage
-                  src={c.avatarUrl || c.fullBodyUrl}
-                  alt={c.name}
-                  accent={c.themeColor}
-                  className="w-12 h-12 rounded-xl shrink-0"
-                />
+                <div className="w-12 h-12 rounded-md overflow-hidden shrink-0" style={{ backgroundColor: hexWithAlpha(c.themeColor, 0.2) }}>
+                  <CharImage
+                    src={c.avatarUrl || c.fullBodyUrl}
+                    alt={c.name}
+                    accent={c.themeColor}
+                    lazy
+                    maxDim={200}
+                    className="w-full h-full"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-display font-bold text-sm text-slate-900 dark:text-white truncate">
+                  <div className="font-display font-bold text-base text-[#111318] dark:text-white truncate">
                     {c.name}
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  <div className="text-xs text-[#111318]/55 dark:text-white/55 truncate">
                     {fm?.name || 'Orisinal'}
-                    {c.occupation ? ` · ${c.occupation}` : ''}
-                    {c.subCategory ? ` · ${c.subCategory}` : ''}
+                    {c.occupation ? ` — ${c.occupation}` : ''}
                   </div>
                 </div>
-                <div className="hidden sm:block text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                <div className="hidden sm:block text-sm font-semibold tabular-nums text-[#111318]/65 dark:text-white/65">
                   {c.heightCm ? `${c.heightCm} cm` : '-'}
                 </div>
-                <div className="flex items-center gap-0.5 text-amber-500 font-mono text-xs font-bold tabular-nums">
+                <div className="inline-flex items-center gap-0.5 text-[#FF6B1A] text-xs font-bold tabular-nums">
                   <Star size={13} fill="currentColor" /> {c.rating}
                 </div>
               </div>
@@ -896,18 +1253,21 @@ export const CollectionView: React.FC = () => {
           })}
         </div>
       ) : (
-        /* Shelf View (Rak Koleksi) */
-        <div className="space-y-8 pt-2">
-          {Array.from({ length: Math.ceil(filteredChars.length / 4) }).map((_, rowIdx) => {
-            const slice = filteredChars.slice(rowIdx * 4, rowIdx * 4 + 4);
+        <div className="space-y-10 pt-2">
+          {Array.from({ length: Math.ceil(visibleChars.length / 4) }).map((_, rowIdx) => {
+            const slice = visibleChars.slice(rowIdx * 4, rowIdx * 4 + 4);
             return (
-              <div key={rowIdx} className="relative">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 px-3 items-end">
+              <div key={rowIdx} className="kk-cv-auto">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 px-2 items-end">
                   {slice.map((c) => (
                     <button
                       key={c.id}
-                      onClick={() => openCharacter(c.id)}
-                      className="group flex flex-col items-center pb-1"
+                      {...bindQuickPreview(c)}
+                      onClick={(e) => {
+                        if (consumeQuickPreview()) return;
+                        openCharacter(c.id, e.currentTarget.getBoundingClientRect());
+                      }}
+                      className="group flex flex-col items-center select-none"
                     >
                       <div className="h-44 sm:h-56 w-full flex items-end justify-center">
                         <CharImage
@@ -916,24 +1276,186 @@ export const CollectionView: React.FC = () => {
                           accent={c.themeColor}
                           fit="contain"
                           position="object-bottom"
-                          className="h-full w-full drop-shadow-md transition-transform duration-300 group-hover:-translate-y-1.5"
+                          transparentBg
+                          lazy
+                          maxDim={420}
+                          className="h-full w-full transition-transform duration-300 group-hover:-translate-y-1"
                         />
                       </div>
-                      <span className="mt-1 px-2.5 py-0.5 rounded-md bg-white/90 dark:bg-slate-900/90 text-xs font-bold text-slate-900 dark:text-white shadow-sm truncate max-w-full">
+                      <span className="mt-1 text-xs font-display font-bold text-[#111318] dark:text-white truncate max-w-full">
                         {c.name}
                       </span>
                     </button>
                   ))}
                 </div>
-                {/* Wooden shelf plank */}
-                <div className="h-4 rounded-lg bg-gradient-to-b from-amber-700/80 to-amber-900/90 dark:from-amber-900/80 dark:to-stone-950 shadow-lg mt-0.5" />
+                <div className="h-2 bg-[#111318] dark:bg-white/80 mt-2" />
               </div>
             );
           })}
         </div>
       )}
 
+      {filteredChars.length > visibleCount && (
+        <div ref={loadMoreRef} className="flex justify-center pt-2">
+          <button
+            onClick={() => setVisibleCount((prev) => Math.min(filteredChars.length, prev + PAGE_SIZE))}
+            className="min-h-[42px] px-5 rounded-xl bg-[#EEF1F5] dark:bg-[#1E2129] text-sm font-bold text-[#111318] dark:text-white hover:bg-[#0047FF] hover:text-white transition-colors tabular-nums"
+          >
+            Muat lebih banyak ({filteredChars.length - visibleCount} tersisa)
+          </button>
+        </div>
+      )}
+
       {FandomModal}
+
+      {/* Long-press Radial Arc Menu (Tahap C) — viewport-clamped so never clipped on 360px phones */}
+      <Portal>
+        <AnimatePresence>
+          {quickChar && radialPos && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => {
+                playSheetClose();
+                setQuickChar(null);
+              }}
+              className="fixed inset-0 z-[64] bg-black/55"
+            >
+            <div
+              className="fixed"
+              style={{ left: radialPos.x, top: radialPos.y }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Name label pill above radial ring */}
+              <motion.div
+                initial={isHemat ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.9 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9 }}
+                transition={SPRING_SNAP}
+                className="absolute left-0 -translate-x-1/2 -top-[116px] px-3 py-1 rounded-full liquid-glass-heavy text-xs font-display font-extrabold text-[#111318] dark:text-white whitespace-nowrap shadow-lg pointer-events-none"
+              >
+                {quickChar.name}
+              </motion.div>
+
+              {/* Center Avatar / Close Button */}
+              <motion.button
+                initial={isHemat ? { opacity: 0 } : { scale: 0.4, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.4, opacity: 0 }}
+                transition={SPRING_BOUNCY}
+                onClick={() => {
+                  playSheetClose();
+                  setQuickChar(null);
+                }}
+                aria-label="Tutup menu radial"
+                className="relative -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full overflow-hidden ring-4 ring-white dark:ring-[#1E2129] shadow-2xl bg-white dark:bg-[#1E2129]"
+              >
+                <CharImage
+                  src={quickChar.avatarUrl || quickChar.fullBodyUrl}
+                  alt={quickChar.name}
+                  accent={quickChar.themeColor}
+                  className="w-full h-full"
+                />
+                <span className="absolute inset-0 bg-black/25 flex items-center justify-center text-white opacity-0 hover:opacity-100 transition-opacity">
+                  <X size={18} />
+                </span>
+              </motion.button>
+
+              {/* 4 Orbiting Radial Actions */}
+              {([
+                {
+                  key: 'fav',
+                  label: quickChar.isFavorite ? 'Batal' : 'Favorit',
+                  dx: 0,
+                  dy: -72,
+                  color: '#FF4D79',
+                  icon: <Heart size={18} fill={quickChar.isFavorite ? 'currentColor' : 'none'} />,
+                  action: () => {
+                    playPop();
+                    if (!quickChar.isFavorite) {
+                      burstHeartConfetti(
+                        radialPos.x / window.innerWidth,
+                        radialPos.y / window.innerHeight,
+                        intensity
+                      );
+                    }
+                    toggleFavorite(quickChar.id);
+                    setQuickChar(null);
+                  },
+                },
+                {
+                  key: 'height',
+                  label: 'Tinggi',
+                  dx: 74,
+                  dy: 0,
+                  color: '#0047FF',
+                  icon: <Ruler size={18} />,
+                  action: () => {
+                    playClick();
+                    jumpToHeightCompare([quickChar.id]);
+                    setQuickChar(null);
+                  },
+                },
+                {
+                  key: 'edit',
+                  label: 'Edit',
+                  dx: -74,
+                  dy: 0,
+                  color: '#2BB673',
+                  icon: <Edit3 size={18} className="icon-pencil-hover" />,
+                  action: () => {
+                    playClick();
+                    startEditCharacter(quickChar.id);
+                    setQuickChar(null);
+                  },
+                },
+                {
+                  key: 'del',
+                  label: 'Hapus',
+                  dx: 0,
+                  dy: 74,
+                  color: '#E11D48',
+                  icon: <Trash2 size={18} className="icon-trash-hover" />,
+                  action: async () => {
+                    playDelete();
+                    const id = quickChar.id;
+                    setQuickChar(null);
+                    await trashCharacters([id]);
+                  },
+                },
+              ]).map((item, idx) => (
+                <motion.button
+                  key={item.key}
+                  initial={isHemat ? { opacity: 0 } : { x: 0, y: 0, scale: 0.3, opacity: 0 }}
+                  animate={{ x: item.dx, y: item.dy, scale: 1, opacity: 1 }}
+                  exit={isHemat ? { opacity: 0 } : { x: 0, y: 0, scale: 0.3, opacity: 0 }}
+                  transition={
+                    isHemat
+                      ? { duration: 0.1 }
+                      : { ...SPRING_BOUNCY, delay: idx * 0.035 }
+                  }
+                  whileTap={isHemat ? undefined : { scale: 0.86 }}
+                  onClick={item.action}
+                  className="group absolute left-0 top-0 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1"
+                >
+                  <span
+                    className="w-12 h-12 rounded-full flex items-center justify-center text-white shadow-xl ring-2 ring-white/90"
+                    style={{ backgroundColor: item.color }}
+                  >
+                    {item.icon}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/95 dark:bg-[#141720]/95 text-[10px] font-extrabold text-[#111318] dark:text-white shadow">
+                    {item.label}
+                  </span>
+                </motion.button>
+              ))}
+            </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
     </div>
   );
 };

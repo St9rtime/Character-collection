@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Eraser, FlipHorizontal2, FlipVertical2, RotateCw, X } from 'lucide-react';
 import { transformImage, type CropRect } from '../lib/imageUtils';
+import { Portal, useBodyScrollLock } from './Portal';
 
 interface PhotoEditorModalProps {
   src: string;
@@ -52,14 +53,17 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
     });
   };
 
+  useBodyScrollLock(true);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
-      <div className="w-full max-w-2xl rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200/80 dark:border-slate-800">
-          <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">{title}</h2>
+    <Portal>
+      <div className="fixed inset-0 z-[84] flex items-center justify-center bg-black/68 p-3 sm:p-6">
+      <div className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#1A1D24] overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#111318]/10 dark:border-white/10">
+          <h2 className="font-display font-extrabold text-lg text-[#111318] dark:text-white">{title}</h2>
           <button
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-md text-[#111318]/55 dark:text-white/55 hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129]"
             aria-label="Tutup editor foto"
           >
             <X size={20} />
@@ -67,7 +71,7 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
         </div>
 
         <div className="p-5 overflow-y-auto flex-1 space-y-5">
-          <div className="relative rounded-2xl bg-checker border border-slate-200 dark:border-slate-700 h-72 sm:h-80 flex items-center justify-center overflow-hidden">
+          <div className="relative rounded-lg bg-checker h-72 sm:h-80 flex items-center justify-center overflow-hidden">
             <img
               src={previewUrl}
               alt="Pratinjau edit foto"
@@ -80,47 +84,47 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <button
               onClick={() => setRotate((r) => (r + 90) % 360)}
-              className="min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-sm font-medium hover:bg-slate-200 dark:hover:bg-slate-700"
+              className="min-h-[44px] flex items-center justify-center gap-2 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white text-xs font-bold hover:opacity-85"
             >
-              <RotateCw size={16} /> Putar 90°
+              <RotateCw size={15} /> Putar 90°
             </button>
             <button
               onClick={() => setFlipX((v) => !v)}
-              className={`min-h-[44px] flex items-center justify-center gap-2 rounded-xl text-sm font-medium transition-colors ${
+              className={`min-h-[44px] flex items-center justify-center gap-2 rounded-md text-xs font-bold transition-colors ${
                 flipX
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-[#0047FF] text-white'
+                  : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white hover:opacity-85'
               }`}
             >
-              <FlipHorizontal2 size={16} /> Balik Kiri-Kanan
+              <FlipHorizontal2 size={15} /> Balik K-K
             </button>
             <button
               onClick={() => setFlipY((v) => !v)}
-              className={`min-h-[44px] flex items-center justify-center gap-2 rounded-xl text-sm font-medium transition-colors ${
+              className={`min-h-[44px] flex items-center justify-center gap-2 rounded-md text-xs font-bold transition-colors ${
                 flipY
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-[#0047FF] text-white'
+                  : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white hover:opacity-85'
               }`}
             >
-              <FlipVertical2 size={16} /> Balik Atas-Bawah
+              <FlipVertical2 size={15} /> Balik A-B
             </button>
             <button
               onClick={() => setRemoveBg((v) => !v)}
-              className={`min-h-[44px] flex items-center justify-center gap-2 rounded-xl text-sm font-medium transition-colors ${
+              className={`min-h-[44px] flex items-center justify-center gap-2 rounded-md text-xs font-bold transition-colors ${
                 removeBg
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-[#FF6B1A] text-white'
+                  : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white hover:opacity-85'
               }`}
             >
-              <Eraser size={16} /> Hapus Latar Putih
+              <Eraser size={15} /> Hapus putih
             </button>
           </div>
 
           {removeBg && (
             <div className="space-y-1.5">
-              <div className="flex justify-between text-xs font-medium text-slate-600 dark:text-slate-400">
-                <span>Toleransi Hapus Putih</span>
-                <span className="font-mono tabular-nums">{tolerance}</span>
+              <div className="flex justify-between text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                <span>Toleransi hapus putih</span>
+                <span className="tabular-nums">{tolerance}</span>
               </div>
               <input
                 type="range"
@@ -128,47 +132,47 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
                 max={95}
                 value={tolerance}
                 onChange={(e) => setTolerance(Number(e.target.value))}
-                className="w-full accent-teal-600"
+                className="w-full accent-[#FF6B1A]"
               />
             </div>
           )}
 
           {/* Crop controls */}
-          <div className="space-y-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+          <div className="space-y-2.5 pt-3 border-t border-[#111318]/10 dark:border-white/10">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">Potong Gambar</span>
+              <span className="text-sm font-bold text-[#111318] dark:text-white">Potong gambar</span>
               <button
                 onClick={() => setCrop({ x: 0, y: 0, w: 1, h: 1 })}
-                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                className="text-xs font-bold text-[#0047FF] dark:text-[#5B8CFF] hover:underline"
               >
-                Reset Potong
+                Reset potong
               </button>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => setMarginCrop(0, 0.55, 0.12)}
-                className="px-3 py-2 text-xs font-medium rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
+                className="px-3 py-2 text-xs font-bold rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] hover:opacity-85"
               >
-                Fokus Wajah (Atas)
+                Fokus wajah (atas)
               </button>
               <button
                 onClick={() => setMarginCrop(0.05, 0.05, 0.12)}
-                className="px-3 py-2 text-xs font-medium rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
+                className="px-3 py-2 text-xs font-bold rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] hover:opacity-85"
               >
-                Ramping Tengah
+                Ramping tengah
               </button>
               <button
                 onClick={() => setMarginCrop(0.15, 0.15, 0)}
-                className="px-3 py-2 text-xs font-medium rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
+                className="px-3 py-2 text-xs font-bold rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] hover:opacity-85"
               >
-                Potong Lebar
+                Potong lebar
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-4 text-xs text-slate-600 dark:text-slate-400">
+            <div className="grid grid-cols-2 gap-4 text-xs text-[#111318]/65 dark:text-white/65 tabular-nums">
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span>Geser Atas</span>
-                  <span className="font-mono tabular-nums">{Math.round(crop.y * 100)}%</span>
+                  <span>Geser atas</span>
+                  <span>{Math.round(crop.y * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -179,13 +183,13 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
                     const ny = Number(e.target.value) / 100;
                     setCrop((c) => ({ ...c, y: ny, h: Math.min(1 - ny, Math.max(0.2, c.h)) }));
                   }}
-                  className="w-full accent-slate-700 dark:accent-slate-300"
+                  className="w-full accent-[#0047FF]"
                 />
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span>Tinggi Area</span>
-                  <span className="font-mono tabular-nums">{Math.round(crop.h * 100)}%</span>
+                  <span>Tinggi area</span>
+                  <span>{Math.round(crop.h * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -196,13 +200,13 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
                     const nh = Number(e.target.value) / 100;
                     setCrop((c) => ({ ...c, h: Math.min(1 - c.y, nh) }));
                   }}
-                  className="w-full accent-slate-700 dark:accent-slate-300"
+                  className="w-full accent-[#0047FF]"
                 />
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span>Geser Kiri</span>
-                  <span className="font-mono tabular-nums">{Math.round(crop.x * 100)}%</span>
+                  <span>Geser kiri</span>
+                  <span>{Math.round(crop.x * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -213,13 +217,13 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
                     const nx = Number(e.target.value) / 100;
                     setCrop((c) => ({ ...c, x: nx, w: Math.min(1 - nx, Math.max(0.2, c.w)) }));
                   }}
-                  className="w-full accent-slate-700 dark:accent-slate-300"
+                  className="w-full accent-[#0047FF]"
                 />
               </label>
               <label className="space-y-1">
                 <div className="flex justify-between">
-                  <span>Lebar Area</span>
-                  <span className="font-mono tabular-nums">{Math.round(crop.w * 100)}%</span>
+                  <span>Lebar area</span>
+                  <span>{Math.round(crop.w * 100)}%</span>
                 </div>
                 <input
                   type="range"
@@ -230,29 +234,30 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
                     const nw = Number(e.target.value) / 100;
                     setCrop((c) => ({ ...c, w: Math.min(1 - c.x, nw) }));
                   }}
-                  className="w-full accent-slate-700 dark:accent-slate-300"
+                  className="w-full accent-[#0047FF]"
                 />
               </label>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+        <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-[#111318]/10 dark:border-white/10 bg-[#EEF1F5]/55 dark:bg-[#14161B]/60">
           <button
             onClick={onClose}
-            className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            className="min-h-[44px] px-4 rounded-md text-sm font-bold text-[#111318]/65 dark:text-white/65 hover:bg-[#EEF1F5] dark:hover:bg-[#1E2129]"
           >
             Batal
           </button>
           <button
             onClick={() => onSave(previewUrl, removeBg)}
             disabled={busy}
-            className="min-h-[44px] px-5 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 flex items-center gap-2"
+            className="min-h-[44px] px-5 rounded-md text-sm font-bold text-white bg-[#2BB673] hover:opacity-90 disabled:opacity-60 flex items-center gap-2"
           >
-            <Check size={16} /> Terapkan Foto
+            <Check size={16} /> Terapkan foto
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </Portal>
   );
 };

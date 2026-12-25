@@ -1,20 +1,29 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Check, FolderOpen, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { hexWithAlpha, shadeHex } from '../lib/imageUtils';
+import { shadeHex } from '../lib/imageUtils';
 import { uid } from '../lib/db';
 import type { CharacterFolder } from '../types';
 import { CharImage } from '../components/CharImage';
+import { Portal, useBodyScrollLock } from '../components/Portal';
+import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_BOUNCY, SPRING_LIQUID, SPRING_SNAP } from '../lib/motionPresets';
+import { playClick, playSheetClose, playSheetOpen, playSuccess } from '../lib/sound';
 
 export const FoldersView: React.FC = () => {
   const { folders, characters, saveFolder, deleteFolder, openCharacter, pushToast } = useApp();
+  const { isHemat } = useMotionPrefs();
   const [openedId, setOpenedId] = useState<string | null>(null);
+  const openedSectionRef = useRef<HTMLElement | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  useBodyScrollLock(modalOpen);
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
-  const [color, setColor] = useState('#4F46E5');
+  const [color, setColor] = useState('#0047FF');
   const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [nameShake, setNameShake] = useState(false);
 
   const openEditor = (fd?: CharacterFolder) => {
     if (fd) {
@@ -27,7 +36,7 @@ export const FoldersView: React.FC = () => {
       setEditId(null);
       setName('');
       setDesc('');
-      setColor('#4F46E5');
+      setColor('#0047FF');
       setPickedIds([]);
     }
     setModalOpen(true);
@@ -35,7 +44,11 @@ export const FoldersView: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setNameShake(true);
+      window.setTimeout(() => setNameShake(false), 380);
+      return;
+    }
     await saveFolder({
       id: editId || uid('fold'),
       name: name.trim(),
@@ -45,100 +58,143 @@ export const FoldersView: React.FC = () => {
       createdAt: new Date().toISOString(),
     });
     setModalOpen(false);
+    playSuccess();
     pushToast({ text: `Folder "${name.trim()}" disimpan.`, kind: 'success' });
   };
 
   const openedFolder = folders.find((f) => f.id === openedId) || null;
 
+  useEffect(() => {
+    if (!openedId) return;
+    const raf = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        openedSectionRef.current?.scrollIntoView({
+          behavior: isHemat ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [openedId, isHemat]);
+
   return (
-    <div className="space-y-6 anim-fade-up">
+    <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pb-0">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-indigo-600 dark:text-indigo-400">
-            Arsip 3D
-          </p>
-          <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white">
-            Folder Karakter
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            Ketuk folder untuk membukanya dengan efek 3D dan melihat karakter di dalamnya.
+        <div className="space-y-1">
+          <AnimatedTitle text="Folder" accentColor="#0047FF" />
+          <p className="text-sm text-[#111318]/60 dark:text-white/60">
+            Ketuk folder untuk membukanya secara 3D dan melihat karakter di dalamnya.
           </p>
         </div>
-        <button
+        <motion.button
+          whileTap={isHemat ? undefined : { scale: 0.96 }}
           onClick={() => openEditor()}
-          className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center gap-2"
+          className="group min-h-[42px] px-4 rounded-md bg-[#0047FF] hover:opacity-90 text-white text-sm font-bold flex items-center gap-1.5"
         >
-          <Plus size={16} /> Folder Baru
-        </button>
+          <Plus size={16} className="transition-transform duration-200 group-hover:rotate-45" /> Folder baru
+        </motion.button>
       </div>
 
       {/* 3D Interactive Folder Grid */}
+      {folders.length === 0 ? (
+        <EmptyStateIllustration
+          title="Belum ada folder"
+          subtitle="Buat folder 3D untuk mengelompokkan karakter favoritmu."
+          icon={<FolderOpen size={24} />}
+        />
+      ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 pt-4">
-        {folders.map((fd) => {
+        {folders.map((fd, fIdx) => {
           const isOpen = openedId === fd.id;
           const items = fd.characterIds
             .map((id) => characters.find((c) => c.id === id))
             .filter(Boolean) as typeof characters;
           return (
-            <div key={fd.id} className="space-y-3">
+            <motion.div
+              key={fd.id}
+              initial={isHemat ? false : { opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={
+                isHemat
+                  ? { duration: 0.1 }
+                  : { duration: 0.28, delay: Math.min(8, fIdx) * 0.04, ease: [0.22, 1, 0.36, 1] }
+              }
+              className={`space-y-3 relative ${isOpen ? 'z-20' : 'z-0'}`}
+            >
               <div
-                onClick={() => setOpenedId(isOpen ? null : fd.id)}
-                className="relative h-52 cursor-pointer perspective-1000 group select-none"
+                onClick={() => {
+                  if (isOpen) playSheetClose();
+                  else playSheetOpen();
+                  setOpenedId(isOpen ? null : fd.id);
+                }}
+                className="relative h-52 cursor-pointer perspective-1000 transform-style-3d group select-none"
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') setOpenedId(isOpen ? null : fd.id);
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    if (isOpen) playSheetClose();
+                    else playSheetOpen();
+                    setOpenedId(isOpen ? null : fd.id);
+                  }
                 }}
               >
-                {/* Back plate + tab */}
+                {/* Back plate + tab (z-0) */}
                 <div
-                  className="absolute top-0 left-0 w-28 h-8 rounded-t-2xl"
+                  className="absolute top-0 left-0 w-28 h-8 rounded-t-lg z-0"
                   style={{ backgroundColor: shadeHex(fd.color, -18) }}
                 />
                 <div
-                  className="absolute inset-x-0 top-5 bottom-0 rounded-2xl rounded-tl-none shadow-lg"
+                  className="absolute inset-x-0 top-5 bottom-0 rounded-lg rounded-tl-none z-0"
                   style={{ backgroundColor: shadeHex(fd.color, -18) }}
                 />
 
-                {/* Peeking character cards inside */}
-                <div className="absolute inset-x-4 top-8 bottom-4 flex items-end justify-center gap-2 overflow-visible">
+                {/* Peeking character cards inside (z-10, bounded safely within folder tile) */}
+                <div className="absolute inset-x-4 top-2 bottom-4 z-10 flex items-end justify-center gap-2 overflow-hidden pointer-events-none">
                   {items.slice(0, 3).map((c, idx) => (
-                    <div
+                    <motion.div
                       key={c.id}
-                      className="w-20 h-28 rounded-xl bg-white dark:bg-slate-900 p-1 shadow-md transition-transform duration-500 border border-slate-200"
-                      style={{
-                        transform: isOpen
-                          ? `translateY(${idx === 1 ? -46 : -34}px) rotate(${(idx - 1) * 10}deg) scale(1.05)`
-                          : `translateY(${idx === 1 ? -10 : 0}px) rotate(${(idx - 1) * 4}deg)`,
+                      className="w-20 h-28 rounded-md bg-white dark:bg-[#1E2129] p-1 shadow-md"
+                      animate={{
+                        y: isOpen ? (idx === 1 ? -24 : -16) : idx === 1 ? -6 : 0,
+                        rotate: isOpen ? (idx - 1) * 7 : (idx - 1) * 3,
+                        scale: isOpen ? 1.02 : 1,
                       }}
+                      transition={
+                        isHemat
+                          ? { duration: 0.14 }
+                          : { ...SPRING_BOUNCY, delay: isOpen ? idx * 0.045 : 0 }
+                      }
                     >
                       <CharImage
                         src={c.avatarUrl || c.fullBodyUrl}
                         alt={c.name}
                         accent={c.themeColor}
-                        className="w-full h-full rounded-lg"
+                        className="w-full h-full rounded-sm"
                       />
-                    </div>
+                    </motion.div>
                   ))}
                   {items.length === 0 && (
-                    <div className="text-xs text-white/70 pb-8">Folder kosong</div>
+                    <div className="text-xs text-white/75 pb-8">Folder kosong</div>
                   )}
                 </div>
 
-                {/* Front 3D swinging flap */}
-                <div
-                  className="absolute inset-x-0 top-9 bottom-0 rounded-2xl p-5 flex flex-col justify-between text-white origin-bottom transition-transform duration-500 shadow-xl"
+                {/* Front 3D swinging flap (z-20, positive rotateX opens forward toward viewer) */}
+                <motion.div
+                  className="absolute inset-x-0 top-10 bottom-0 z-20 rounded-lg p-5 flex flex-col justify-between text-white origin-bottom backface-hidden shadow-lg"
                   style={{
-                    background: `linear-gradient(155deg, ${fd.color}, ${shadeHex(fd.color, -15)})`,
-                    transform: isOpen
-                      ? 'rotateX(-48deg) translateY(8px)'
-                      : 'rotateX(0deg)',
-                    boxShadow: isOpen ? '0 20px 30px rgba(0,0,0,0.22)' : '0 10px 24px rgba(0,0,0,0.14)',
+                    backgroundColor: fd.color,
+                    transformPerspective: 900,
                   }}
+                  animate={{
+                    rotateX: isOpen ? 28 : 0,
+                    y: isOpen ? 6 : 0,
+                  }}
+                  whileTap={isHemat ? undefined : { scale: 0.97 }}
+                  transition={isHemat ? { duration: 0.14 } : SPRING_BOUNCY}
                 >
                   <div className="flex items-center justify-between">
-                    <FolderOpen size={22} className="opacity-90" />
-                    <span className="font-mono text-xs font-bold opacity-85 tabular-nums">
+                    <FolderOpen size={20} className="opacity-90" />
+                    <span className="text-xs font-bold opacity-85 tabular-nums">
                       {items.length} item
                     </span>
                   </div>
@@ -150,179 +206,221 @@ export const FoldersView: React.FC = () => {
                       {fd.description || (isOpen ? 'Ketuk untuk tutup' : 'Ketuk untuk buka')}
                     </div>
                   </div>
-                </div>
+                </motion.div>
               </div>
 
               <div className="flex items-center justify-between px-1">
                 <button
                   onClick={() => openEditor(fd)}
-                  className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                  className="text-xs font-bold text-[#0047FF] dark:text-[#5B8CFF] hover:underline"
                 >
-                  Edit Isi
+                  Edit isi
                 </button>
                 <button
                   onClick={async () => {
                     await deleteFolder(fd.id);
                     if (openedId === fd.id) setOpenedId(null);
-                    pushToast({ text: 'Folder dihapus.', kind: 'info' });
                   }}
-                  className="text-xs font-semibold text-rose-500 hover:underline flex items-center gap-1"
+                  className="icon-trash-hover text-xs font-bold text-rose-500 hover:underline flex items-center gap-1"
                 >
                   <Trash2 size={13} /> Hapus
                 </button>
               </div>
-            </div>
+            </motion.div>
           );
         })}
       </div>
+      )}
 
       {/* Opened Folder Contents Panel */}
-      {openedFolder && (
-        <section className="rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 anim-fade-up">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-display font-bold text-xl text-slate-900 dark:text-white">
-                Isi Folder: {openedFolder.name}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {openedFolder.description || `${openedFolder.characterIds.length} karakter`}
-              </p>
-            </div>
-            <button
-              onClick={() => setOpenedId(null)}
-              className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <X size={18} />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-            {openedFolder.characterIds
-              .map((id) => characters.find((c) => c.id === id))
-              .filter(Boolean)
-              .map((c) => {
-                if (!c) return null;
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => openCharacter(c.id)}
-                    className="rounded-2xl overflow-hidden bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700 text-left group"
-                  >
-                    <div
-                      className="h-44 flex items-end justify-center pt-2"
-                      style={{ backgroundColor: hexWithAlpha(c.themeColor, 0.12) }}
-                    >
-                      <CharImage
-                        src={c.fullBodyUrl || c.avatarUrl}
-                        alt={c.name}
-                        accent={c.themeColor}
-                        fit="contain"
-                        position="object-bottom"
-                        className="h-full w-full transition-transform group-hover:scale-105"
-                      />
-                    </div>
-                    <div className="p-3 font-display font-bold text-sm truncate text-slate-900 dark:text-white">
-                      {c.name}
-                    </div>
-                  </button>
-                );
-              })}
-          </div>
-        </section>
-      )}
-
-      {/* Modal Add/Edit Folder */}
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm"
-          onClick={() => setModalOpen(false)}
-        >
-          <form
-            onSubmit={handleSave}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+      <AnimatePresence initial={false}>
+        {openedFolder && (
+          <motion.section
+            ref={openedSectionRef}
+            key={openedFolder.id}
+            initial={isHemat ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={isHemat ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
+            transition={isHemat ? { duration: 0.14 } : SPRING_LIQUID}
+            className="rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] p-5 sm:p-6 space-y-4 scroll-mt-20"
           >
-            <h2 className="font-display font-bold text-xl text-slate-900 dark:text-white">
-              {editId ? 'Edit Folder' : 'Buat Folder Baru'}
-            </h2>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Nama Folder</span>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Deskripsi</span>
-              <input
-                value={desc}
-                onChange={(e) => setDesc(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
-              />
-            </label>
-            <label className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Warna</span>
-              <input
-                type="color"
-                value={color}
-                onChange={(e) => setColor(e.target.value)}
-                className="w-9 h-9 rounded-lg border-0 bg-transparent cursor-pointer"
-              />
-            </label>
-            <div className="space-y-2">
-              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Pilih Karakter ({pickedIds.length})
-              </span>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto">
-                {characters.map((c) => {
-                  const sel = pickedIds.includes(c.id);
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display font-extrabold text-xl text-[#111318] dark:text-white">
+                  {openedFolder.name}
+                </h2>
+                <p className="text-xs text-[#111318]/60 dark:text-white/60">
+                  {openedFolder.description || `${openedFolder.characterIds.length} karakter`}
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  playSheetClose();
+                  setOpenedId(null);
+                }}
+                className="p-2 rounded-md hover:bg-white dark:hover:bg-[#14161B]"
+                aria-label="Tutup panel"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {openedFolder.characterIds
+                .map((id) => characters.find((c) => c.id === id))
+                .filter(Boolean)
+                .map((c, idx) => {
+                  if (!c) return null;
                   return (
-                    <button
-                      type="button"
+                    <motion.button
                       key={c.id}
-                      onClick={() =>
-                        setPickedIds((prev) =>
-                          sel ? prev.filter((x) => x !== c.id) : [...prev, c.id]
-                        )
-                      }
-                      className={`flex items-center gap-2.5 p-2 rounded-xl border text-left text-xs font-semibold ${
-                        sel
-                          ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-200'
-                          : 'border-slate-200 dark:border-slate-700'
-                      }`}
+                      initial={isHemat ? false : { opacity: 0, y: 14, scale: 0.95 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      whileTap={isHemat ? undefined : { scale: 0.95 }}
+                      transition={isHemat ? { duration: 0.12 } : { ...SPRING_SNAP, delay: idx * 0.04 }}
+                      onClick={(e) => {
+                        playClick();
+                        openCharacter(c.id, e.currentTarget.getBoundingClientRect());
+                      }}
+                      className="rounded-lg overflow-hidden bg-white dark:bg-[#14161B] text-left group"
                     >
-                      <CharImage
-                        src={c.avatarUrl || c.fullBodyUrl}
-                        alt={c.name}
-                        accent={c.themeColor}
-                        className="w-8 h-8 rounded-lg shrink-0"
-                      />
-                      <span className="truncate flex-1">{c.name}</span>
-                      {sel && <Check size={14} />}
-                    </button>
+                      <div
+                        className="h-44 flex items-end justify-center pt-2 overflow-hidden"
+                        style={{ backgroundColor: c.themeColor }}
+                      >
+                        <CharImage
+                          src={c.fullBodyUrl || c.avatarUrl}
+                          alt={c.name}
+                          accent={c.themeColor}
+                          fit="contain"
+                          position="object-bottom"
+                          transparentBg
+                          lazy
+                          maxDim={420}
+                          className="h-full w-full transition-transform duration-300 group-hover:scale-105"
+                        />
+                      </div>
+                      <div className="p-3 font-display font-bold text-sm truncate text-[#111318] dark:text-white">
+                        {c.name}
+                      </div>
+                    </motion.button>
                   );
                 })}
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
+
+      {/* Modal Add/Edit Folder */}
+      <Portal>
+        <AnimatePresence>
+          {modalOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/55"
+              onClick={() => setModalOpen(false)}
+            >
+            <motion.form
+              initial={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              onSubmit={handleSave}
+              noValidate
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-xl bg-white dark:bg-[#1A1D24] p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+            >
+              <h2 className="font-display font-extrabold text-xl text-[#111318] dark:text-white">
+                {editId ? 'Edit folder' : 'Buat folder baru'}
+              </h2>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Nama folder</span>
+                <motion.input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  animate={nameShake && !isHemat ? { x: [0, -7, 7, -4, 0] } : undefined}
+                  transition={{ duration: 0.3 }}
+                  className={`input-glow w-full px-3.5 py-2.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white ${
+                    nameShake ? 'ring-2 ring-rose-500' : ''
+                  }`}
+                />
+              </label>
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Deskripsi</span>
+                <input
+                  value={desc}
+                  onChange={(e) => setDesc(e.target.value)}
+                  className="input-glow w-full px-3.5 py-2.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
+                />
+              </label>
+              <label className="flex items-center gap-3">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Warna</span>
+                <input
+                  type="color"
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                  className="w-9 h-9 rounded-md border-0 bg-transparent cursor-pointer"
+                />
+              </label>
+              <div className="space-y-2">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                  Pilih karakter ({pickedIds.length})
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto">
+                  {characters.map((c) => {
+                    const sel = pickedIds.includes(c.id);
+                    return (
+                      <motion.button
+                        whileTap={isHemat ? undefined : { scale: 0.96 }}
+                        type="button"
+                        key={c.id}
+                        onClick={() =>
+                          setPickedIds((prev) =>
+                            sel ? prev.filter((x) => x !== c.id) : [...prev, c.id]
+                          )
+                        }
+                        className={`flex items-center gap-2.5 p-2 rounded-md text-left text-xs font-bold ${
+                          sel
+                            ? 'bg-[#0047FF] text-white'
+                            : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white'
+                        }`}
+                      >
+                        <CharImage
+                          src={c.avatarUrl || c.fullBodyUrl}
+                          alt={c.name}
+                          accent={c.themeColor}
+                          className="w-8 h-8 rounded-sm shrink-0"
+                        />
+                        <span className="truncate flex-1">{c.name}</span>
+                        {sel && <Check size={14} />}
+                      </motion.button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-sm font-medium text-slate-500"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold"
-              >
-                Simpan
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="px-4 py-2 rounded-md text-sm font-bold text-[#111318]/60 dark:text-white/60"
+                >
+                  Batal
+                </button>
+                <motion.button
+                  whileTap={isHemat ? undefined : { scale: 0.96 }}
+                  type="submit"
+                  className="px-5 py-2 rounded-md bg-[#0047FF] text-white text-sm font-bold"
+                >
+                  Simpan
+                </motion.button>
+              </div>
+            </motion.form>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
     </div>
   );
 };

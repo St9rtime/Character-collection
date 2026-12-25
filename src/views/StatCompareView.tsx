@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { Trophy, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { hexWithAlpha } from '../lib/imageUtils';
 import { CharImage } from '../components/CharImage';
 import { RadarChart } from '../components/RadarChart';
+import { AnimatedCounter, AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_BOUNCY, SPRING_LIQUID } from '../lib/motionPresets';
+import { playPop } from '../lib/sound';
 
 export const StatCompareView: React.FC = () => {
   const { characters, fandoms, statPreloadIds, clearStatPreload } = useApp();
+  const { isHemat } = useMotionPrefs();
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     characters.slice(0, 2).map((c) => c.id)
   );
@@ -42,10 +46,40 @@ export const StatCompareView: React.FC = () => {
     return labels.length ? labels : ['Kekuatan', 'Kecepatan', 'Kecerdasan'];
   }, [fighters]);
 
-  const series = fighters.map((c) => ({
+  const CONTRAST_PALETTE = ['#0047FF', '#FF6B1A', '#10B981', '#E11D48'];
+  const colorMap = useMemo(() => {
+    const parseRgb = (hex: string) => {
+      const h = hex.replace('#', '');
+      const full = h.length === 3 ? h.split('').map((ch) => ch + ch).join('') : h;
+      const n = parseInt(full, 16);
+      if (Number.isNaN(n)) return [0, 71, 255];
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+    const dist = (a: string, b: string) => {
+      const [r1, g1, b1] = parseRgb(a);
+      const [r2, g2, b2] = parseRgb(b);
+      return Math.hypot(r1 - r2, g1 - g2, b1 - b2);
+    };
+    const assigned = new Map<string, string>();
+    const used: string[] = [];
+    fighters.forEach((c, idx) => {
+      let chosen = c.themeColor || CONTRAST_PALETTE[idx % CONTRAST_PALETTE.length];
+      if (used.some((u) => dist(u, chosen) < 110)) {
+        chosen =
+          CONTRAST_PALETTE.find((cand) => used.every((u) => dist(u, cand) >= 110)) ||
+          CONTRAST_PALETTE[idx % CONTRAST_PALETTE.length];
+      }
+      assigned.set(c.id, chosen);
+      used.push(chosen);
+    });
+    return assigned;
+  }, [fighters]);
+
+  const series = fighters.map((c, idx) => ({
     id: c.id,
     label: c.name,
-    color: c.themeColor,
+    color: colorMap.get(c.id) || CONTRAST_PALETTE[idx % CONTRAST_PALETTE.length],
+    dash: idx === 0 ? undefined : ['8 4', '3 3', '10 3 2 3'][(idx - 1) % 3],
     values: axes.map((ax) => c.stats.find((s) => s.label === ax)?.value ?? 0),
   }));
 
@@ -56,6 +90,7 @@ export const StatCompareView: React.FC = () => {
   const winner = [...totals].sort((a, b) => b.total - a.total)[0];
 
   const toggleChar = (id: string) => {
+    playPop();
     setSelectedIds((prev) => {
       if (prev.includes(id)) return prev.filter((x) => x !== id);
       if (prev.length >= 4) return [...prev.slice(1), id];
@@ -64,16 +99,11 @@ export const StatCompareView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 anim-pop">
-      <div>
-        <p className="text-sm font-medium text-rose-600 dark:text-rose-400">
-          Layar VS
-        </p>
-        <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white">
-          Banding Statistik
-        </h1>
-        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-          Pilih hingga 4 karakter dari universe mana saja untuk dibandingkan dengan grafik radar.
+    <div className="space-y-6">
+      <div className="space-y-1">
+        <AnimatedTitle text="Banding statistik" accentColor="#0047FF" />
+        <p className="text-sm text-[#111318]/60 dark:text-white/60">
+          Pilih hingga 4 karakter lintas universe untuk diadu pada grafik radar.
         </p>
       </div>
 
@@ -83,39 +113,48 @@ export const StatCompareView: React.FC = () => {
           const active = selectedIds.includes(c.id);
           const fm = fandoms.find((f) => f.id === c.fandomId);
           return (
-            <button
+            <motion.button
               key={c.id}
+              whileTap={isHemat ? undefined : { scale: 0.94 }}
+              animate={isHemat ? undefined : active ? { scale: [1, 1.07, 1] } : { scale: 1 }}
+              transition={{ duration: 0.24, ease: 'easeOut' }}
               onClick={() => toggleChar(c.id)}
-              className={`min-h-[42px] px-3.5 rounded-xl text-xs font-semibold border flex items-center gap-2 transition-all ${
-                active ? 'text-white border-transparent shadow-sm' : 'bg-white dark:bg-[#171A24] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
+              className={`min-h-[40px] px-3.5 rounded-md text-xs font-bold flex items-center gap-2 transition-colors ${
+                active ? 'text-white' : 'bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318] dark:text-white hover:opacity-85'
               }`}
               style={active ? { backgroundColor: c.themeColor } : undefined}
             >
               <span>{c.name}</span>
-              <span className="opacity-75 font-normal hidden sm:inline">· {fm?.name || 'Orisinal'}</span>
+              <span className="opacity-70 font-medium hidden sm:inline">{fm?.name || 'Orisinal'}</span>
               {active && <X size={13} />}
-            </button>
+            </motion.button>
           );
         })}
       </div>
 
       {fighters.length === 0 ? (
-        <div className="py-16 text-center rounded-3xl bg-white dark:bg-[#171A24] border border-dashed border-slate-300 dark:border-slate-700 text-slate-500">
-          Pilih minimal 1 karakter di atas untuk menampilkan grafik radar.
-        </div>
+        <EmptyStateIllustration
+          title="Belum ada karakter dipilih"
+          subtitle="Pilih minimal 1 karakter di atas untuk menampilkan grafik radar dan adu atribut."
+          icon={<Trophy size={24} />}
+        />
       ) : (
         <>
           {/* VS Banner */}
-          <div className="rounded-3xl overflow-hidden bg-slate-950 text-white p-5 sm:p-8 relative">
-            <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-center gap-4 sm:gap-8">
+          <div className="rounded-lg overflow-hidden bg-[#111318] text-white p-6 sm:p-8 relative">
+            <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-center gap-5 sm:gap-8">
               {fighters.map((c, idx) => (
                 <React.Fragment key={c.id}>
-                  <div className="flex flex-col items-center text-center gap-2">
+                  <motion.div
+                    initial={isHemat ? false : { x: idx % 2 === 0 ? -16 : 16, opacity: 1, scale: 0.96 }}
+                    animate={{ x: 0, opacity: 1, scale: 1 }}
+                    transition={isHemat ? { duration: 0.14 } : SPRING_BOUNCY}
+                    className="flex flex-col items-center text-center gap-2.5"
+                  >
                     <div
-                      className="w-24 h-28 sm:w-32 sm:h-40 rounded-2xl p-1 flex items-end justify-center relative overflow-hidden border-2"
+                      className="w-24 h-28 sm:w-32 sm:h-40 rounded-md p-1 flex items-end justify-center relative overflow-hidden"
                       style={{
-                        borderColor: c.themeColor,
-                        backgroundColor: hexWithAlpha(c.themeColor, 0.2),
+                        backgroundColor: c.themeColor,
                       }}
                     >
                       <CharImage
@@ -124,51 +163,67 @@ export const StatCompareView: React.FC = () => {
                         accent={c.themeColor}
                         fit="contain"
                         position="object-bottom"
+                        transparentBg
                         className="w-full h-full"
                       />
                     </div>
                     <div>
                       <div className="font-display font-extrabold text-sm sm:text-base">{c.name}</div>
-                      <div className="font-mono text-xs tabular-nums" style={{ color: c.themeColor }}>
-                        Total {totals[idx].total}
+                      <div className="text-xs font-bold tabular-nums text-white/70">
+                        Total <AnimatedCounter value={totals[idx].total} />
                       </div>
                     </div>
-                  </div>
+                  </motion.div>
                   {idx < fighters.length - 1 && (
-                    <div className="hidden sm:flex font-display font-extrabold text-3xl text-rose-500 italic select-none">
+                    <motion.div
+                      key={`vs-${fighters.map((f) => f.id).join('-')}-${idx}`}
+                      initial={isHemat ? false : { scale: 1.4, rotate: -8, opacity: 1 }}
+                      animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                      transition={isHemat ? { duration: 0.14 } : SPRING_BOUNCY}
+                      className="hidden sm:flex font-display font-extrabold text-3xl text-[#FF6B1A] select-none"
+                    >
                       VS
-                    </div>
+                    </motion.div>
                   )}
                 </React.Fragment>
               ))}
             </div>
             {winner && fighters.length > 1 && (
-              <div className="mt-6 flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-amber-300">
-                <Trophy size={16} /> Unggul Total Statistik: {winner.char.name} ({winner.total} poin)
+              <div className="mt-6 pt-4 border-t border-white/10 flex items-center justify-center gap-2 text-xs sm:text-sm font-bold text-[#FF6B1A]">
+                <Trophy size={16} /> Unggul total statistik: {winner.char.name} (<AnimatedCounter value={winner.total} suffix=" poin" />)
               </div>
             )}
           </div>
 
           {/* Radar + Bar Comparison */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-5 rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 p-6 space-y-4">
-              <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white text-center">
-                Grafik Radar
+            <div className="lg:col-span-5 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] p-6 space-y-4">
+              <h2 className="font-display font-extrabold text-lg text-[#111318] dark:text-white text-center">
+                Grafik radar
               </h2>
               <RadarChart axes={axes} series={series} size={320} />
               <div className="flex flex-wrap justify-center gap-3 pt-2">
-                {fighters.map((c) => (
-                  <div key={c.id} className="flex items-center gap-1.5 text-xs font-semibold">
-                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: c.themeColor }} />
-                    <span>{c.name}</span>
-                  </div>
-                ))}
+                {fighters.map((c, idx) => {
+                  const col = colorMap.get(c.id) || c.themeColor;
+                  return (
+                    <div key={c.id} className="flex items-center gap-1.5 text-xs font-bold">
+                      <span
+                        className="w-5 h-0.5 rounded-full inline-block"
+                        style={{
+                          backgroundColor: idx === 0 ? col : 'transparent',
+                          borderTop: `3px ${idx === 0 ? 'solid' : idx === 1 ? 'dashed' : 'dotted'} ${col}`,
+                        }}
+                      />
+                      <span>{c.name}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            <div className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 p-6 space-y-5">
-              <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">
-                Perbandingan per Atribut
+            <div className="lg:col-span-7 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] p-6 space-y-5">
+              <h2 className="font-display font-extrabold text-lg text-[#111318] dark:text-white">
+                Perbandingan per atribut
               </h2>
               <div className="space-y-4">
                 {axes.map((ax) => {
@@ -179,21 +234,24 @@ export const StatCompareView: React.FC = () => {
                   const maxV = Math.max(...vals.map((x) => x.v));
                   return (
                     <div key={ax} className="space-y-1.5">
-                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200">{ax}</div>
+                      <div className="text-xs font-bold text-[#111318] dark:text-white">{ax}</div>
                       {vals.map(({ c, v }) => (
                         <div key={c.id} className="flex items-center gap-2.5 text-xs">
-                          <span className="w-24 truncate text-slate-500 dark:text-slate-400">
+                          <span className="w-24 truncate text-[#111318]/60 dark:text-white/60">
                             {c.name.split(' ')[0]}
                           </span>
-                          <div className="flex-1 h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-all duration-300"
-                              style={{ width: `${v}%`, backgroundColor: c.themeColor }}
+                          <div className="flex-1 h-2.5 rounded-sm bg-white dark:bg-[#14161B] overflow-hidden">
+                            <motion.div
+                              className="h-full w-full rounded-sm origin-left"
+                              initial={false}
+                              animate={{ scaleX: Math.max(0, Math.min(1, v / 100)) }}
+                              transition={isHemat ? { duration: 0.12 } : SPRING_LIQUID}
+                              style={{ backgroundColor: colorMap.get(c.id) || c.themeColor }}
                             />
                           </div>
                           <span
-                            className={`w-8 text-right font-mono tabular-nums font-bold ${
-                              fighters.length > 1 && v === maxV ? 'text-slate-900 dark:text-white' : 'text-slate-400'
+                            className={`w-8 text-right tabular-nums font-bold ${
+                              fighters.length > 1 && v === maxV ? 'text-[#111318] dark:text-white' : 'text-[#111318]/45 dark:text-white/45'
                             }`}
                           >
                             {v}

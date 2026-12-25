@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -16,7 +17,8 @@ import {
   Wand2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { extractDominantColor, hexWithAlpha, readFileAsDataUrl } from '../lib/imageUtils';
+import { Portal } from '../components/Portal';
+import { extractDominantColor, hexWithAlpha, prepareUploadedImage } from '../lib/imageUtils';
 import { uid } from '../lib/db';
 import {
   DEFAULT_STATS,
@@ -26,8 +28,11 @@ import {
   type CustomFieldValue,
   type GalleryImage,
 } from '../types';
-import { CharImage } from '../components/CharImage';
+import { CharImage, primeCharImageCache } from '../components/CharImage';
 import { PhotoEditorModal } from '../components/PhotoEditorModal';
+import { AnimatedTitle, JellySlider, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_BOUNCY, SPRING_LIQUID, SPRING_SNAP, burstStickerConfetti } from '../lib/motionPresets';
+import { playClick, playPop, playSuccess } from '../lib/sound';
 
 const STEPS = ['Foto', 'Identitas', 'Sifat', 'Statistik', 'Cerita'] as const;
 
@@ -60,7 +65,7 @@ function makeEmptyChar(fandomId = 'original'): Character {
     rating: 4,
     isFavorite: false,
     favoriteOrder: 99,
-    themeColor: '#10B981',
+    themeColor: '#0047FF',
     avatarUrl: '',
     fullBodyUrl: '',
     fullBodyTransparent: false,
@@ -92,8 +97,11 @@ export const AddCharacterWizard: React.FC = () => {
     openCharacter,
     pushToast,
   } = useApp();
+  const { isHemat, intensity } = useMotionPrefs();
 
   const [step, setStep] = useState(0);
+  const [stepDir, setStepDir] = useState<1 | -1>(1);
+  const [nameShake, setNameShake] = useState(0);
   const [form, setForm] = useState<Character>(() => makeEmptyChar());
   const [tagsInput, setTagsInput] = useState('');
   const [editorTarget, setEditorTarget] = useState<'avatar' | 'fullbody' | null>(null);
@@ -102,6 +110,13 @@ export const AddCharacterWizard: React.FC = () => {
   const [newCfType, setNewCfType] = useState<CustomFieldType>('text');
   const [tplName, setTplName] = useState('');
   const [showTplSave, setShowTplSave] = useState(false);
+  const [stickerSlap, setStickerSlap] = useState<{ name: string; color: string } | null>(null);
+
+  const goStep = (next: number) => {
+    const clamped = Math.max(0, Math.min(STEPS.length - 1, next));
+    setStepDir(clamped >= step ? 1 : -1);
+    setStep(clamped);
+  };
 
   // Initialize form for edit / prefill / fresh
   useEffect(() => {
@@ -185,9 +200,9 @@ export const AddCharacterWizard: React.FC = () => {
 
   const handleUploadImage = async (file: File | undefined, kind: 'avatar' | 'fullbody') => {
     if (!file) return;
-    const url = await readFileAsDataUrl(file);
-    const isPng = file.type === 'image/png';
-    const color = await extractDominantColor(url);
+    const { url, thumb420, thumb200, isPng } = await prepareUploadedImage(file);
+    await primeCharImageCache(url, thumb420, thumb200);
+    const color = await extractDominantColor(thumb200);
     if (kind === 'avatar') {
       setForm((prev) => ({
         ...prev,
@@ -210,9 +225,11 @@ export const AddCharacterWizard: React.FC = () => {
     if (!files?.length) return;
     const added: GalleryImage[] = [];
     for (const f of Array.from(files)) {
+      const { url, thumb420, thumb200 } = await prepareUploadedImage(f);
+      void primeCharImageCache(url, thumb420, thumb200);
       added.push({
         id: uid('gal'),
-        url: await readFileAsDataUrl(f),
+        url,
         caption: f.name.replace(/\.[^/.]+$/, ''),
         addedAt: new Date().toISOString().slice(0, 10),
         kind: 'gallery',
@@ -237,11 +254,13 @@ export const AddCharacterWizard: React.FC = () => {
       updatedAt: new Date().toISOString(),
     });
     pushToast({ text: 'Draf tersimpan di IndexedDB.', kind: 'success' });
+    playPop();
   };
 
   const handleSubmit = async () => {
     if (!form.name.trim()) {
-      setStep(1);
+      goStep(1);
+      setNameShake((n) => n + 1);
       pushToast({ text: 'Nama karakter wajib diisi!', kind: 'warning' });
       return;
     }
@@ -269,13 +288,29 @@ export const AddCharacterWizard: React.FC = () => {
           : [],
     };
     await saveCharacter(finalChar, !editingCharId);
+    playSuccess();
+    burstStickerConfetti(intensity, [
+      finalChar.themeColor,
+      '#0047FF',
+      '#FF6B1A',
+      '#2BB673',
+      '#FFFFFF',
+    ]);
     pushToast({
       text: editingCharId
         ? `${finalChar.name} berhasil diperbarui!`
         : `${finalChar.name} ditambahkan ke koleksi!`,
       kind: 'success',
     });
-    openCharacter(finalChar.id);
+    if (!isHemat) {
+      setStickerSlap({ name: finalChar.name, color: finalChar.themeColor });
+      window.setTimeout(() => {
+        setStickerSlap(null);
+        openCharacter(finalChar.id);
+      }, 600);
+    } else {
+      openCharacter(finalChar.id);
+    }
   };
 
   const setStatVal = (idx: number, val: number) => {
@@ -286,30 +321,28 @@ export const AddCharacterWizard: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 anim-fade-up">
+    <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
-            {editingCharId ? 'Edit Profil' : 'Wizard Karakter Baru'}
-          </p>
-          <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-slate-900 dark:text-white">
-            {editingCharId ? `Edit ${form.name || 'Karakter'}` : 'Tambah Karakter'}
-          </h1>
-        </div>
+        <AnimatedTitle
+          text={editingCharId ? `Edit ${form.name || 'karakter'}` : 'Tambah karakter'}
+          accentColor={form.themeColor}
+        />
         <div className="flex items-center gap-2">
-          <button
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={handleSaveDraft}
-            className="min-h-[42px] px-3.5 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold flex items-center gap-1.5"
           >
-            <Save size={15} /> Simpan Draf
-          </button>
-          <button
+            <Save size={15} /> Simpan draf
+          </motion.button>
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
             onClick={handleSubmit}
-            className="min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold flex items-center gap-1.5"
+            className="min-h-[42px] px-5 rounded-md bg-[#2BB673] hover:opacity-90 text-white text-sm font-bold flex items-center gap-1.5"
           >
-            <Check size={16} /> {editingCharId ? 'Simpan' : 'Selesai'}
-          </button>
+            <Check size={16} /> {editingCharId ? 'Simpan' : 'Simpan karakter'}
+          </motion.button>
         </div>
       </div>
 
@@ -323,9 +356,9 @@ export const AddCharacterWizard: React.FC = () => {
                 if (e.target.value) applyTemplate(e.target.value);
                 e.target.value = '';
               }}
-              className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#171A24] border border-slate-200 dark:border-slate-800 text-xs font-semibold"
+              className="min-h-[38px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold text-[#111318] dark:text-white"
             >
-              <option value="">Pakai Template…</option>
+              <option value="">Pakai template…</option>
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -336,9 +369,9 @@ export const AddCharacterWizard: React.FC = () => {
           {drafts.slice(0, 3).map((d) => (
             <div
               key={d.id}
-              className="flex items-center gap-1 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-2.5 py-1.5 text-xs"
+              className="flex items-center gap-1.5 rounded-md bg-[#FF6B1A]/12 dark:bg-[#FF6B1A]/20 px-2.5 py-1.5 text-xs"
             >
-              <FileText size={13} className="text-amber-600" />
+              <FileText size={13} className="text-[#FF6B1A]" />
               <button
                 onClick={() => {
                   setForm({ ...makeEmptyChar(), ...d.data } as Character);
@@ -346,13 +379,13 @@ export const AddCharacterWizard: React.FC = () => {
                   setStep(d.step || 0);
                   pushToast({ text: `Draf "${d.label}" dimuat.`, kind: 'info' });
                 }}
-                className="font-semibold text-amber-800 dark:text-amber-200 hover:underline"
+                className="font-bold text-[#111318] dark:text-white hover:underline"
               >
                 Lanjutkan: {d.label}
               </button>
               <button
                 onClick={() => deleteDraft(d.id)}
-                className="text-amber-600/70 hover:text-rose-500 ml-1"
+                className="text-[#111318]/50 dark:text-white/50 hover:text-rose-500 ml-1"
                 aria-label="Hapus draf"
               >
                 ×
@@ -362,43 +395,75 @@ export const AddCharacterWizard: React.FC = () => {
         </div>
       )}
 
-      {/* Stepper */}
-      <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
-        {STEPS.map((label, i) => {
-          const active = i === step;
-          const done = i < step;
-          return (
-            <button
-              key={label}
-              onClick={() => setStep(i)}
-              className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-semibold transition-all border ${
-                active
-                  ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
-                  : done
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                  : 'bg-white dark:bg-[#171A24] text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <span className="hidden sm:inline font-mono mr-1">{i + 1}.</span>
-              {label}
-            </button>
-          );
-        })}
+      {/* Stepper + Liquid Progress Fill */}
+      <div className="space-y-0">
+        <div className="flex gap-1.5 overflow-x-auto soft-scroll">
+          {STEPS.map((label, i) => {
+            const active = i === step;
+            const done = i < step;
+            return (
+              <button
+                key={label}
+                onClick={() => {
+                  playClick();
+                  goStep(i);
+                }}
+                className={`min-h-[44px] px-3 sm:px-4 text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 transition-colors ${
+                  active
+                    ? 'text-[#0047FF] dark:text-[#5B8CFF]'
+                    : done
+                    ? 'text-[#111318] dark:text-white'
+                    : 'text-[#111318]/45 dark:text-white/45 hover:text-[#111318] dark:hover:text-white'
+                }`}
+              >
+                <span className="tabular-nums mr-1.5">{i + 1}.</span>
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="relative h-2 rounded-full bg-[#EEF1F5] dark:bg-[#1E2129] overflow-hidden">
+          <motion.div
+            className="absolute inset-y-0 left-0 w-full origin-left rounded-full"
+            style={{
+              background: `linear-gradient(90deg, #0047FF 0%, ${form.themeColor || '#2BB673'} 100%)`,
+            }}
+            initial={false}
+            animate={{ scaleX: (step + 1) / STEPS.length }}
+            transition={isHemat ? { duration: 0.14 } : SPRING_LIQUID}
+          />
+          {!isHemat && (
+            <div
+              className="pointer-events-none absolute inset-y-0 left-0 w-full rounded-full opacity-40"
+              style={{
+                background: 'linear-gradient(180deg, rgba(255,255,255,0.65) 0%, transparent 60%)',
+              }}
+            />
+          )}
+        </div>
       </div>
 
       {/* Main Split: Form + Live Preview */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-8 rounded-3xl bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6 space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="lg:col-span-8 space-y-5">
+          <AnimatePresence mode="wait" initial={false}>
           {/* STEP 0: FOTO */}
           {step === 0 && (
-            <div className="space-y-5 anim-fade-up">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <motion.div
+              key="wiz-step-0"
+              initial={isHemat ? { opacity: 0.8 } : { opacity: 0, x: stepDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={isHemat ? { opacity: 0.8 } : { opacity: 0, x: -stepDir * 20 }}
+              transition={{ duration: isHemat ? 0.08 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-6"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 {/* Full body */}
-                <div className="space-y-2">
-                  <div className="text-sm font-bold text-slate-900 dark:text-white">
-                    Full Body (PNG Transparan disarankan)
+                <div className="space-y-2.5">
+                  <div className="text-sm font-bold text-[#111318] dark:text-white">
+                    Full body (PNG transparan disarankan)
                   </div>
-                  <div className="relative h-64 rounded-2xl bg-checker border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center">
+                  <div className="relative h-64 rounded-lg bg-checker overflow-hidden flex items-center justify-center">
                     {form.fullBodyUrl ? (
                       <img
                         src={form.fullBodyUrl}
@@ -406,15 +471,15 @@ export const AddCharacterWizard: React.FC = () => {
                         className="max-h-full max-w-full object-contain"
                       />
                     ) : (
-                      <div className="text-center text-xs text-slate-500 p-4">
+                      <div className="text-center text-xs text-[#111318]/55 dark:text-white/55 p-4">
                         <Upload size={26} className="mx-auto mb-2 opacity-60" />
                         Unggah gambar tubuh penuh untuk Studio Banding Tinggi
                       </div>
                     )}
                   </div>
                   <div className="flex gap-2">
-                    <label className="flex-1 min-h-[40px] px-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
-                      <ImagePlus size={14} /> Pilih Full Body
+                    <label className="flex-1 min-h-[42px] px-3 rounded-md bg-[#0047FF] hover:opacity-90 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                      <ImagePlus size={14} /> Pilih full body
                       <input
                         type="file"
                         accept="image/*"
@@ -426,20 +491,20 @@ export const AddCharacterWizard: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setEditorTarget('fullbody')}
-                        className="min-h-[40px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center gap-1"
+                        className="min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold flex items-center gap-1"
                       >
-                        <Edit3 size={14} /> Editor Foto
+                        <Edit3 size={14} /> Editor foto
                       </button>
                     )}
                   </div>
                 </div>
 
                 {/* Avatar */}
-                <div className="space-y-2">
-                  <div className="text-sm font-bold text-slate-900 dark:text-white">
-                    Foto Wajah / Avatar
+                <div className="space-y-2.5">
+                  <div className="text-sm font-bold text-[#111318] dark:text-white">
+                    Foto wajah / avatar
                   </div>
-                  <div className="relative h-64 rounded-2xl bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 overflow-hidden flex items-center justify-center">
+                  <div className="relative h-64 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] overflow-hidden flex items-center justify-center">
                     {form.avatarUrl ? (
                       <img
                         src={form.avatarUrl}
@@ -447,15 +512,15 @@ export const AddCharacterWizard: React.FC = () => {
                         className="h-full w-full object-cover object-top"
                       />
                     ) : (
-                      <div className="text-center text-xs text-slate-500 p-4">
+                      <div className="text-center text-xs text-[#111318]/55 dark:text-white/55 p-4">
                         <Upload size={26} className="mx-auto mb-2 opacity-60" />
                         Opsional — otomatis memakai full body jika kosong
                       </div>
                     )}
                   </div>
                   <div className="flex gap-2">
-                    <label className="flex-1 min-h-[40px] px-3 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
-                      <ImagePlus size={14} /> Pilih Wajah
+                    <label className="flex-1 min-h-[42px] px-3 rounded-md bg-[#111318] dark:bg-white text-white dark:text-[#111318] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                      <ImagePlus size={14} /> Pilih wajah
                       <input
                         type="file"
                         accept="image/*"
@@ -467,7 +532,7 @@ export const AddCharacterWizard: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setEditorTarget('avatar')}
-                        className="min-h-[40px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center gap-1"
+                        className="min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold flex items-center gap-1"
                       >
                         <Edit3 size={14} /> Edit
                       </button>
@@ -477,17 +542,19 @@ export const AddCharacterWizard: React.FC = () => {
               </div>
 
               {/* Theme Color */}
-              <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-slate-200/80 dark:border-slate-800">
-                <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  Warna Tema Karakter
+              <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-[#111318]/10 dark:border-white/10">
+                <span className="text-sm font-bold text-[#111318] dark:text-white">
+                  Warna tema karakter
                 </span>
                 <input
                   type="color"
                   value={form.themeColor}
                   onChange={(e) => update('themeColor', e.target.value)}
-                  className="w-10 h-10 rounded-xl border-0 bg-transparent cursor-pointer"
+                  className="w-10 h-10 rounded-md border-0 bg-transparent cursor-pointer"
                 />
-                <span className="font-mono text-xs text-slate-500">{form.themeColor}</span>
+                <span className="text-xs font-semibold tabular-nums uppercase text-[#111318]/55 dark:text-white/55">
+                  {form.themeColor}
+                </span>
                 {(form.fullBodyUrl || form.avatarUrl) && (
                   <button
                     type="button"
@@ -496,21 +563,21 @@ export const AddCharacterWizard: React.FC = () => {
                       update('themeColor', c);
                       pushToast({ text: `Warna dominan terdeteksi: ${c}`, kind: 'info' });
                     }}
-                    className="ml-auto px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center gap-1.5"
+                    className="ml-auto px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold flex items-center gap-1.5"
                   >
-                    <Wand2 size={14} /> Deteksi Warna Otomatis
+                    <Wand2 size={14} /> Deteksi warna otomatis
                   </button>
                 )}
               </div>
 
               {/* Bulk gallery upload */}
-              <div className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
+              <div className="space-y-3 pt-4 border-t border-[#111318]/10 dark:border-white/10">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900 dark:text-white">
-                    Galeri Tambahan ({form.gallery.length})
+                  <span className="text-sm font-bold text-[#111318] dark:text-white">
+                    Galeri tambahan ({form.gallery.length})
                   </span>
-                  <label className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold cursor-pointer flex items-center gap-1.5">
-                    <Plus size={14} /> Impor Banyak Foto
+                  <label className="px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold cursor-pointer flex items-center gap-1.5">
+                    <Plus size={14} /> Impor banyak foto
                     <input
                       type="file"
                       accept="image/*"
@@ -521,9 +588,9 @@ export const AddCharacterWizard: React.FC = () => {
                   </label>
                 </div>
                 {form.gallery.length > 0 && (
-                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+                  <div className="grid grid-cols-4 sm:grid-cols-6 gap-2.5">
                     {form.gallery.map((g, idx) => (
-                      <div key={g.id} className="relative aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800">
+                      <div key={g.id} className="relative aspect-square rounded-md overflow-hidden bg-[#EEF1F5] dark:bg-[#1E2129]">
                         <img src={g.url} alt={g.caption} className="w-full h-full object-cover" />
                         <button
                           type="button"
@@ -533,7 +600,7 @@ export const AddCharacterWizard: React.FC = () => {
                               gallery: prev.gallery.filter((_, i) => i !== idx),
                             }))
                           }
-                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 text-white text-xs flex items-center justify-center"
+                          className="absolute top-1 right-1 w-5 h-5 rounded-md bg-black/75 text-white text-xs flex items-center justify-center"
                           aria-label="Hapus foto"
                         >
                           ×
@@ -543,53 +610,63 @@ export const AddCharacterWizard: React.FC = () => {
                   </div>
                 )}
               </div>
-            </div>
+            </motion.div>
           )}
 
           {/* STEP 1: IDENTITAS */}
           {step === 1 && (
-            <div className="space-y-4 anim-fade-up">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Nama Lengkap *
+            <motion.div
+              key="wiz-step-1"
+              initial={isHemat ? { opacity: 0.8 } : { opacity: 0, x: stepDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={isHemat ? { opacity: 0.8 } : { opacity: 0, x: -stepDir * 20 }}
+              transition={{ duration: isHemat ? 0.08 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                    Nama lengkap *
                   </span>
                   <input
+                    key={`wiz-name-${nameShake}`}
                     value={form.name}
                     onChange={(e) => update('name', e.target.value)}
                     placeholder="Mis. Aria Pratama"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className={`w-full min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] border border-transparent input-glow text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35 ${
+                      nameShake > 0 && !form.name.trim() ? 'input-shake' : ''
+                    }`}
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Julukan</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Julukan</span>
                   <input
                     value={form.nickname}
                     onChange={(e) => update('nickname', e.target.value)}
                     placeholder="Mis. Penjaga Senja"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] border border-transparent input-glow text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                   />
                 </label>
               </div>
 
               {duplicateMatch && (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-200">
-                  <AlertTriangle size={16} className="shrink-0" />
+                <div className="p-3 rounded-md bg-[#FF6B1A]/12 dark:bg-[#FF6B1A]/20 flex items-center gap-2.5 text-xs text-[#111318] dark:text-white">
+                  <AlertTriangle size={16} className="shrink-0 text-[#FF6B1A]" />
                   <span>
                     Peringatan duplikat: karakter bernama <strong>{duplicateMatch.name}</strong> sudah ada di koleksimu.
                   </span>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Fandom / Universe
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                    Fandom / universe
                   </span>
                   <select
                     value={form.fandomId}
                     onChange={(e) => handleFandomChange(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   >
                     {fandoms.map((f) => (
                       <option key={f.id} value={f.id}>
@@ -598,16 +675,16 @@ export const AddCharacterWizard: React.FC = () => {
                     ))}
                   </select>
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Sub-Kategori (Season/Faksi/Tim)
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                    Sub-kategori (season/faksi/tim)
                   </span>
                   <input
                     list="subcat-list"
                     value={form.subCategory}
                     onChange={(e) => update('subCategory', e.target.value)}
                     placeholder="Pilih atau ketik…"
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                   />
                   <datalist id="subcat-list">
                     {(activeFandom?.subCategories || []).map((s) => (
@@ -617,51 +694,51 @@ export const AddCharacterWizard: React.FC = () => {
                 </label>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Asal</span>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Asal</span>
                   <input
                     value={form.origin}
                     onChange={(e) => update('origin', e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Sumber</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Sumber</span>
                   <input
                     value={form.source}
                     onChange={(e) => update('source', e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Gender</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Gender</span>
                   <input
                     value={form.gender}
                     onChange={(e) => update('gender', e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Umur</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Umur</span>
                   <input
                     value={form.age}
                     onChange={(e) => update('age', e.target.value)}
                     placeholder="Mis. 20 tahun"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Ulang Tahun</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Ulang tahun</span>
                   <input
                     value={form.birthday}
                     onChange={(e) => update('birthday', e.target.value)}
                     placeholder="Mis. 12 Mei"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Tinggi (cm)</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Tinggi (cm)</span>
                   <input
                     type="number"
                     min={10}
@@ -671,158 +748,182 @@ export const AddCharacterWizard: React.FC = () => {
                       update('heightCm', e.target.value ? Number(e.target.value) : null)
                     }
                     placeholder="170"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm font-mono"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm tabular-nums text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Berat</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Berat</span>
                   <input
                     value={form.weight}
                     onChange={(e) => update('weight', e.target.value)}
                     placeholder="60 kg"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Ras</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Ras</span>
                   <input
                     value={form.race}
                     onChange={(e) => update('race', e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Pekerjaan</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Pekerjaan</span>
                   <input
                     value={form.occupation}
                     onChange={(e) => update('occupation', e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Tanggal Ditemukan
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                    Tanggal ditemukan
                   </span>
                   <input
                     type="date"
                     value={form.discoveredAt}
                     onChange={(e) => update('discoveredAt', e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <div className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
+                <div className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65 block">
                     Rating
                   </span>
                   <div className="flex items-center gap-1 min-h-[42px]">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() => update('rating', n)}
-                        className="p-1.5"
-                      >
-                        <Star
-                          size={22}
-                          className={n <= form.rating ? 'text-amber-500' : 'text-slate-300 dark:text-slate-700'}
-                          fill={n <= form.rating ? 'currentColor' : 'none'}
-                        />
-                      </button>
-                    ))}
+                    {[1, 2, 3, 4, 5].map((n) => {
+                      const filled = n <= form.rating;
+                      return (
+                        <motion.button
+                          key={n}
+                          type="button"
+                          whileTap={isHemat ? undefined : { scale: 0.8 }}
+                          animate={
+                            filled && !isHemat
+                              ? { scale: 1.08, rotate: 0 }
+                              : { scale: 1, rotate: 0 }
+                          }
+                          transition={
+                            isHemat
+                              ? { duration: 0.08 }
+                              : { ...SPRING_BOUNCY, delay: filled ? n * 0.035 : 0 }
+                          }
+                          onClick={() => {
+                            playPop();
+                            update('rating', n);
+                          }}
+                          className="p-1.5"
+                        >
+                          <Star
+                            size={22}
+                            className={filled ? 'text-[#FF6B1A]' : 'text-[#111318]/20 dark:text-white/20'}
+                            fill={filled ? 'currentColor' : 'none'}
+                          />
+                        </motion.button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           )}
 
           {/* STEP 2: SIFAT & KOLOM KUSTOM */}
           {step === 2 && (
-            <div className="space-y-4 anim-fade-up">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Kepribadian</span>
+            <motion.div
+              key="wiz-step-2"
+              initial={isHemat ? { opacity: 0.8 } : { opacity: 0, x: stepDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={isHemat ? { opacity: 0.8 } : { opacity: 0, x: -stepDir * 20 }}
+              transition={{ duration: isHemat ? 0.08 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1.5 sm:col-span-2">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Kepribadian</span>
                   <textarea
                     value={form.personality}
                     onChange={(e) => update('personality', e.target.value)}
                     rows={2}
-                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full p-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Suka</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Suka</span>
                   <textarea
                     value={form.likes}
                     onChange={(e) => update('likes', e.target.value)}
                     rows={2}
-                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full p-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Tidak Suka</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Tidak suka</span>
                   <textarea
                     value={form.dislikes}
                     onChange={(e) => update('dislikes', e.target.value)}
                     rows={2}
-                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full p-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Kemampuan</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Kemampuan</span>
                   <textarea
                     value={form.abilities}
                     onChange={(e) => update('abilities', e.target.value)}
                     rows={2}
-                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full p-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
-                <label className="space-y-1">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Kelemahan</span>
+                <label className="space-y-1.5">
+                  <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">Kelemahan</span>
                   <textarea
                     value={form.weaknesses}
                     onChange={(e) => update('weaknesses', e.target.value)}
                     rows={2}
-                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                    className="w-full p-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                   />
                 </label>
               </div>
 
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
                   Tag (pisahkan dengan koma)
                 </span>
                 <input
                   value={tagsInput}
                   onChange={(e) => setTagsInput(e.target.value)}
                   placeholder="protagonis, cepat, lucu"
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                  className="w-full min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                 />
               </label>
 
               {/* Custom fields */}
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="pt-4 border-t border-[#111318]/10 dark:border-white/10 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-bold text-slate-900 dark:text-white">
-                    Kolom Buatan Sendiri ({form.customFields.length})
+                  <span className="text-sm font-bold text-[#111318] dark:text-white">
+                    Kolom buatan sendiri ({form.customFields.length})
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowTplSave((v) => !v)}
-                    className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 hover:underline"
+                    className="text-xs font-bold text-[#0047FF] dark:text-[#5B8CFF] flex items-center gap-1 hover:underline"
                   >
-                    <BookmarkPlus size={14} /> Simpan sebagai Template
+                    <BookmarkPlus size={14} /> Simpan sebagai template
                   </button>
                 </div>
 
                 {showTplSave && (
-                  <div className="flex gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30">
+                  <div className="flex gap-2 p-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129]">
                     <input
                       value={tplName}
                       onChange={(e) => setTplName(e.target.value)}
                       placeholder="Nama template…"
-                      className="flex-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                      className="flex-1 px-3 py-1.5 rounded-md bg-white dark:bg-[#14161B] text-xs text-[#111318] dark:text-white"
                     />
                     <button
                       type="button"
@@ -846,7 +947,7 @@ export const AddCharacterWizard: React.FC = () => {
                         setShowTplSave(false);
                         pushToast({ text: 'Template baru disimpan!', kind: 'success' });
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
+                      className="px-3 py-1.5 rounded-md bg-[#2BB673] text-white text-xs font-bold"
                     >
                       Simpan
                     </button>
@@ -855,30 +956,26 @@ export const AddCharacterWizard: React.FC = () => {
 
                 {form.customFields.map((cf, i) => (
                   <div key={cf.defId} className="flex items-center gap-2">
-                    <span className="w-28 text-xs font-semibold text-slate-600 dark:text-slate-300 truncate">
+                    <span className="w-28 text-xs font-bold text-[#111318]/70 dark:text-white/70 truncate">
                       {cf.label}
                     </span>
                     {cf.type === 'bar' ? (
-                      <div className="flex-1 flex items-center gap-2">
-                        <input
-                          type="range"
-                          min={0}
-                          max={cf.max || 100}
-                          value={Number(cf.value) || 0}
-                          onChange={(e) =>
-                            setForm((prev) => ({
-                              ...prev,
-                              customFields: prev.customFields.map((x, idx) =>
-                                idx === i ? { ...x, value: Number(e.target.value) } : x
-                              ),
-                            }))
-                          }
-                          className="flex-1 accent-emerald-600"
-                        />
-                        <span className="font-mono text-xs tabular-nums w-8 text-right">
-                          {cf.value}
-                        </span>
-                      </div>
+                      <JellySlider
+                        className="flex-1"
+                        min={0}
+                        max={cf.max || 100}
+                        value={Number(cf.value) || 0}
+                        formatValue={(v) => String(v)}
+                        accentColor={form.themeColor || '#0047FF'}
+                        onChange={(num) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            customFields: prev.customFields.map((x, idx) =>
+                              idx === i ? { ...x, value: num } : x
+                            ),
+                          }))
+                        }
+                      />
                     ) : (
                       <input
                         type={cf.type === 'number' ? 'number' : cf.type === 'date' ? 'date' : 'text'}
@@ -891,7 +988,7 @@ export const AddCharacterWizard: React.FC = () => {
                             ),
                           }))
                         }
-                        className="flex-1 min-h-[38px] px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                        className="flex-1 min-h-[38px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                       />
                     )}
                     <button
@@ -914,12 +1011,12 @@ export const AddCharacterWizard: React.FC = () => {
                     value={newCfLabel}
                     onChange={(e) => setNewCfLabel(e.target.value)}
                     placeholder="Tambah kolom (mis. Senjata)"
-                    className="flex-1 min-w-[140px] px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                    className="flex-1 min-w-[140px] px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs text-[#111318] dark:text-white placeholder:text-[#111318]/40 dark:placeholder:text-white/40"
                   />
                   <select
                     value={newCfType}
                     onChange={(e) => setNewCfType(e.target.value as CustomFieldType)}
-                    className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs"
+                    className="px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs text-[#111318] dark:text-white"
                   >
                     <option value="text">Teks</option>
                     <option value="number">Angka</option>
@@ -946,35 +1043,38 @@ export const AddCharacterWizard: React.FC = () => {
                       }));
                       setNewCfLabel('');
                     }}
-                    className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold"
+                    className="px-3.5 py-2 rounded-md bg-[#111318] dark:bg-white text-white dark:text-[#111318] text-xs font-bold"
                   >
-                    + Tambah
+                    Tambah
                   </button>
                 </div>
               </div>
-            </div>
+            </motion.div>
           )}
 
           {/* STEP 3: STATISTIK */}
           {step === 3 && (
-            <div className="space-y-4 anim-fade-up">
+            <motion.div
+              key="wiz-step-3"
+              initial={isHemat ? { opacity: 0.8 } : { opacity: 0, x: stepDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={isHemat ? { opacity: 0.8 } : { opacity: 0, x: -stepDir * 20 }}
+              transition={{ duration: isHemat ? 0.08 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
               <div className="space-y-3">
                 {form.stats.map((s: CharacterStat, idx) => (
                   <div key={s.id} className="flex items-center gap-3">
-                    <span className="w-28 text-sm font-semibold text-slate-700 dark:text-slate-200 truncate">
-                      {s.label}
-                    </span>
-                    <input
-                      type="range"
+                    <JellySlider
+                      className="flex-1"
+                      label={s.label}
                       min={0}
                       max={100}
                       value={s.value}
-                      onChange={(e) => setStatVal(idx, Number(e.target.value))}
-                      className="flex-1 accent-emerald-600"
+                      formatValue={(v) => String(v)}
+                      accentColor={form.themeColor || '#0047FF'}
+                      onChange={(num) => setStatVal(idx, num)}
                     />
-                    <span className="w-9 text-right font-mono text-sm font-bold tabular-nums">
-                      {s.value}
-                    </span>
                     {form.stats.length > 3 && (
                       <button
                         type="button"
@@ -992,12 +1092,12 @@ export const AddCharacterWizard: React.FC = () => {
                   </div>
                 ))}
               </div>
-              <div className="flex gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex gap-2 pt-4 border-t border-[#111318]/10 dark:border-white/10">
                 <input
                   value={newStatLabel}
                   onChange={(e) => setNewStatLabel(e.target.value)}
                   placeholder="Tambah statistik baru (mis. Sihir)"
-                  className="flex-1 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                  className="flex-1 px-3 py-2 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/40 dark:placeholder:text-white/40"
                 />
                 <button
                   type="button"
@@ -1012,95 +1112,107 @@ export const AddCharacterWizard: React.FC = () => {
                     }));
                     setNewStatLabel('');
                   }}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold"
+                  className="px-4 py-2 rounded-md bg-[#0047FF] text-white text-xs font-bold"
                 >
-                  + Tambah
+                  Tambah
                 </button>
               </div>
-            </div>
+            </motion.div>
           )}
 
           {/* STEP 4: CERITA */}
           {step === 4 && (
-            <div className="space-y-4 anim-fade-up">
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Kutipan Favorit
+            <motion.div
+              key="wiz-step-4"
+              initial={isHemat ? { opacity: 0.8 } : { opacity: 0, x: stepDir * 24 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={isHemat ? { opacity: 0.8 } : { opacity: 0, x: -stepDir * 20 }}
+              transition={{ duration: isHemat ? 0.08 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                  Kutipan favorit
                 </span>
                 <input
                   value={form.quote}
                   onChange={(e) => update('quote', e.target.value)}
                   placeholder="Kalimat ikonik karakter ini…"
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm italic"
+                  className="w-full min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                 />
               </label>
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Cerita / Latar Belakang
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                  Cerita / latar belakang
                 </span>
                 <textarea
                   value={form.story}
                   onChange={(e) => update('story', e.target.value)}
                   rows={6}
                   placeholder="Tulis kisah asal-usul, tujuan, atau momen paling berkesan…"
-                  className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed"
+                  className="w-full p-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm leading-relaxed text-[#111318] dark:text-white placeholder:text-[#111318]/35 dark:placeholder:text-white/35"
                 />
               </label>
-              <label className="block space-y-1">
-                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Catatan Pribadi
+              <label className="block space-y-1.5">
+                <span className="text-xs font-bold text-[#111318]/65 dark:text-white/65">
+                  Catatan pribadi
                 </span>
                 <textarea
                   value={form.notes}
                   onChange={(e) => update('notes', e.target.value)}
                   rows={3}
-                  className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm"
+                  className="w-full p-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm text-[#111318] dark:text-white"
                 />
               </label>
-            </div>
+            </motion.div>
           )}
+          </AnimatePresence>
 
           {/* Wizard Footer Nav */}
-          <div className="flex items-center justify-between pt-4 border-t border-slate-200/80 dark:border-slate-800">
-            <button
+          <div className="flex items-center justify-between pt-5 border-t border-[#111318]/10 dark:border-white/10">
+            <motion.button
               type="button"
+              whileTap={isHemat ? undefined : { scale: 0.96 }}
+              transition={SPRING_SNAP}
               disabled={step === 0}
-              onClick={() => setStep((s) => Math.max(0, s - 1))}
-              className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold flex items-center gap-1 disabled:opacity-40"
+              onClick={() => goStep(step - 1)}
+              className="min-h-[44px] px-4 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm font-bold flex items-center gap-1 disabled:opacity-40"
             >
               <ChevronLeft size={16} /> Sebelumnya
-            </button>
+            </motion.button>
             {step < STEPS.length - 1 ? (
-              <button
+              <motion.button
                 type="button"
-                onClick={() => setStep((s) => Math.min(STEPS.length - 1, s + 1))}
-                className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold flex items-center gap-1"
+                whileTap={isHemat ? undefined : { scale: 0.96 }}
+                transition={SPRING_SNAP}
+                onClick={() => goStep(step + 1)}
+                className="min-h-[44px] px-5 rounded-md bg-[#0047FF] hover:opacity-90 text-white text-sm font-bold flex items-center gap-1"
               >
                 Lanjut <ChevronRight size={16} />
-              </button>
+              </motion.button>
             ) : (
-              <button
+              <motion.button
                 type="button"
+                whileTap={isHemat ? undefined : { scale: 0.96 }}
+                transition={SPRING_SNAP}
                 onClick={handleSubmit}
-                className="min-h-[44px] px-5 rounded-xl bg-emerald-600 text-white text-sm font-semibold flex items-center gap-1.5"
+                className="min-h-[44px] px-5 rounded-md bg-[#2BB673] hover:opacity-90 text-white text-sm font-bold flex items-center gap-1.5"
               >
-                <Check size={16} /> Simpan Karakter
-              </button>
+                <Check size={16} /> Simpan karakter
+              </motion.button>
             )}
           </div>
         </div>
 
-        {/* Live Preview Card */}
-        <aside className="lg:col-span-4 lg:sticky lg:top-6 space-y-2">
-          <div className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            Pratinjau Langsung
+        {/* Live Preview Magazine Plate */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-6 space-y-2.5">
+          <div className="text-xs font-bold text-[#111318]/55 dark:text-white/55">
+            Pratinjau langsung
           </div>
-          <div className="rounded-3xl overflow-hidden bg-white dark:bg-[#171A24] border border-slate-200/80 dark:border-slate-800 shadow-sm">
+          <div className="rounded-lg overflow-hidden bg-[#EEF1F5] dark:bg-[#1E2129]">
             <div
-              className="h-64 flex items-end justify-center pt-4 overflow-hidden"
-              style={{
-                background: `radial-gradient(circle at 50% 60%, ${hexWithAlpha(form.themeColor, 0.25)}, ${hexWithAlpha(form.themeColor, 0.05)})`,
-              }}
+              className="h-72 flex items-end justify-center pt-5 overflow-hidden"
+              style={{ backgroundColor: form.themeColor }}
             >
               <CharImage
                 src={form.fullBodyUrl || form.avatarUrl}
@@ -1108,29 +1220,29 @@ export const AddCharacterWizard: React.FC = () => {
                 accent={form.themeColor}
                 fit="contain"
                 position="object-bottom"
+                transparentBg
                 className="h-full w-full"
               />
             </div>
-            <div className="p-5 space-y-2">
-              <div className="text-xs font-semibold" style={{ color: form.themeColor }}>
+            <div className="p-5 space-y-1.5">
+              <div className="text-xs font-bold" style={{ color: form.themeColor }}>
                 {activeFandom?.name || 'Karakter Orisinal'}
-                {form.subCategory ? ` · ${form.subCategory}` : ''}
+                {form.subCategory ? ` — ${form.subCategory}` : ''}
               </div>
-              <div className="font-display font-extrabold text-xl text-slate-900 dark:text-white leading-tight">
-                {form.name || 'Nama Karakter'}
+              <div className="font-display font-extrabold text-2xl tracking-tight text-[#111318] dark:text-white leading-tight">
+                {form.name || 'Nama karakter'}
               </div>
               {form.nickname && (
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  “{form.nickname}”
+                <div className="text-xs font-semibold text-[#111318]/65 dark:text-white/65">
+                  {form.nickname}
                 </div>
               )}
-              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1">
-                <span>{'★'.repeat(form.rating)}{'☆'.repeat(5 - form.rating)}</span>
-                {form.heightCm && <span className="font-mono">{form.heightCm} cm</span>}
-                {form.occupation && <span className="truncate">{form.occupation}</span>}
+              <div className="flex items-center gap-3 text-xs text-[#111318]/60 dark:text-white/60 pt-1 tabular-nums">
+                <span className="text-[#FF6B1A]">{'★'.repeat(form.rating)}{'☆'.repeat(5 - form.rating)}</span>
+                {form.heightCm && <span>{form.heightCm} cm</span>}
               </div>
               {form.quote && (
-                <p className="text-xs italic text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800 line-clamp-2">
+                <p className="text-xs text-[#111318]/65 dark:text-white/65 pt-2 border-t border-[#111318]/10 dark:border-white/10 line-clamp-2">
                   “{form.quote}”
                 </p>
               )}
@@ -1156,6 +1268,34 @@ export const AddCharacterWizard: React.FC = () => {
           }}
         />
       )}
+      <Portal>
+        <AnimatePresence>
+          {stickerSlap && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[90] pointer-events-none flex items-center justify-center p-4 bg-black/25"
+            >
+              <motion.div
+                initial={{ scale: 2.1, rotate: -14, opacity: 0 }}
+                animate={{ scale: 1, rotate: -4, opacity: 1 }}
+                exit={{ scale: 0.9, opacity: 0 }}
+                transition={SPRING_BOUNCY}
+                className="px-7 py-4 rounded-2xl border-4 border-white text-white shadow-2xl text-center"
+                style={{ backgroundColor: stickerSlap.color }}
+              >
+                <div className="text-xs font-extrabold uppercase tracking-wider opacity-90">
+                  Stiker menempel ke album!
+                </div>
+                <div className="font-display font-extrabold text-2xl sm:text-3xl mt-0.5">
+                  {stickerSlap.name}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
     </div>
   );
 };
