@@ -67,7 +67,10 @@ export const FpsOverlay: React.FC = () => {
 
   useEffect(() => {
     if (!settings.showFpsCounter) return;
+    let lastWidth = window.innerWidth;
     const onResize = () => {
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
       const el = badgeRef.current;
       const w = el?.offsetWidth || 185;
       const h = el?.offsetHeight || 30;

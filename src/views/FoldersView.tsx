@@ -330,7 +330,7 @@ export const FoldersView: React.FC = () => {
               onSubmit={handleSave}
               noValidate
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg rounded-xl bg-white dark:bg-[#1A1D24] p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto"
+              className="w-full max-w-lg rounded-xl bg-white dark:bg-[#1A1D24] p-6 space-y-4 shadow-2xl max-h-[90svh] overflow-y-auto"
             >
               <h2 className="font-display font-extrabold text-xl text-[#111318] dark:text-white">
                 {editId ? 'Edit folder' : 'Buat folder baru'}

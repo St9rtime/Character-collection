@@ -611,7 +611,7 @@ export const CollectionView: React.FC = () => {
             transition={isHemat ? { duration: 0.12 } : SPRING_SNAP}
             onSubmit={handleSaveFandom}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl liquid-glass-heavy liquid-glass-sheen p-6 space-y-4 shadow-2xl"
+            className="w-full max-w-xl max-h-[90svh] overflow-y-auto rounded-2xl liquid-glass-heavy liquid-glass-sheen p-6 space-y-4 shadow-2xl"
           >
         <div className="flex items-center justify-between">
           <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">

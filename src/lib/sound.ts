@@ -1,9 +1,10 @@
 import { Howl } from 'howler';
 
+const BASE = import.meta.env.BASE_URL || './';
 const SOUND_PATHS = [
-  '/assets/aistudio/switch35_3ce42931.ogg',
-  '/assets/aistudio/switch36_7ca886f3.ogg',
-  '/assets/aistudio/switch37_f6d6827c.ogg',
+  `${BASE}assets/aistudio/switch35_3ce42931.ogg`,
+  `${BASE}assets/aistudio/switch36_7ca886f3.ogg`,
+  `${BASE}assets/aistudio/switch37_f6d6827c.ogg`,
 ];
 
 let pool: Howl[] | null = null;

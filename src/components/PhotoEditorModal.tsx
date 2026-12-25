@@ -58,7 +58,7 @@ export const PhotoEditorModal: React.FC<PhotoEditorModalProps> = ({
   return (
     <Portal>
       <div className="fixed inset-0 z-[84] flex items-center justify-center bg-black/68 p-3 sm:p-6">
-      <div className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#1A1D24] overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-2xl rounded-xl bg-white dark:bg-[#1A1D24] overflow-hidden shadow-2xl flex flex-col max-h-[92svh]">
         <div className="flex items-center justify-between px-5 py-4 border-b border-[#111318]/10 dark:border-white/10">
           <h2 className="font-display font-extrabold text-lg text-[#111318] dark:text-white">{title}</h2>
           <button

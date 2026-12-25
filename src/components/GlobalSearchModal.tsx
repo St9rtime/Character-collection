@@ -101,7 +101,7 @@ export const GlobalSearchModal: React.FC = () => {
               ? { top: `${viewportStyle.top}px`, height: `${viewportStyle.height}px` }
               : undefined
           }
-          className="fixed inset-x-0 top-0 bottom-0 z-[88] flex items-start justify-center pt-4 sm:pt-[8vh] pb-4 px-3 sm:px-4 bg-black/55"
+          className="fixed inset-x-0 top-0 bottom-0 z-[88] flex items-start justify-center pt-4 sm:pt-[8svh] pb-4 px-3 sm:px-4 bg-black/55"
           onClick={close}
         >
           <motion.div

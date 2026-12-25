@@ -6,6 +6,7 @@ import { hexWithAlpha } from '../lib/imageUtils';
 import { CharImage } from '../components/CharImage';
 import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
 import { SPRING_BOUNCY, getIntensityTransition } from '../lib/motionPresets';
+import { scrollContainerRef } from '../lib/scrollContainer';
 
 export const TimelineView: React.FC = () => {
   const { characters, fandoms, openCharacter } = useApp();
@@ -14,6 +15,7 @@ export const TimelineView: React.FC = () => {
 
   const { scrollYProgress } = useScroll({
     target: listRef,
+    container: scrollContainerRef,
     offset: ['start 78%', 'end 68%'],
   });
   const lineScale = useSpring(scrollYProgress, {
@@ -72,10 +74,10 @@ export const TimelineView: React.FC = () => {
           {grouped.map((g) => (
             <section key={g.monthKey} className="space-y-3 relative">
               <motion.div
-                initial={isHemat ? false : { opacity: 0, x: -12 }}
-                whileInView={{ opacity: 1, x: 0 }}
+                initial={isHemat ? false : { opacity: 0, y: 12 }}
+                whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 'some' }}
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 className="pl-7 sm:pl-9 flex items-center gap-2 text-sm font-display font-extrabold text-[#0047FF] dark:text-[#5B8CFF]"
               >
                 <CalendarDays size={16} />
@@ -91,20 +93,21 @@ export const TimelineView: React.FC = () => {
                   return (
                     <motion.button
                       key={c.id}
-                      initial={isHemat ? false : { opacity: 0, x: -18 }}
-                      whileInView={{ opacity: 1, x: 0 }}
+                      initial={isHemat ? false : { opacity: 0, y: 12 }}
+                      whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 'some' }}
                       transition={{
-                        ...getIntensityTransition(intensity, SPRING_BOUNCY),
-                        delay: Math.min(0.24, idx * 0.045),
+                        duration: 0.24,
+                        ease: [0.22, 1, 0.36, 1],
+                        delay: Math.min(0.18, idx * 0.035),
                       }}
                       onClick={() => openCharacter(c.id)}
                       className="group w-full relative flex items-center gap-4 p-4 rounded-xl bg-[#EEF1F5]/92 dark:bg-[#1E2129]/92 text-left hover:opacity-95 transition-opacity"
                     >
-                      {/* Dot lights up & scales when entering viewport */}
+                      {/* Dot lights up when entering viewport (no scale) */}
                       <motion.span
-                        initial={isHemat ? false : { scale: 0.4, opacity: 0.3 }}
-                        whileInView={{ scale: 1, opacity: 1 }}
+                        initial={isHemat ? false : { opacity: 0.3 }}
+                        whileInView={{ opacity: 1 }}
                         viewport={{ once: true, amount: 'some' }}
                         transition={{
                           ...getIntensityTransition(intensity, SPRING_BOUNCY),

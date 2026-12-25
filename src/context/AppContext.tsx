@@ -11,6 +11,7 @@ import {
 } from '../lib/db';
 import { setSoundEnabled } from '../lib/sound';
 import { setFrameLoopTargetFps } from '../lib/frameLoop';
+import { getScrollTop, setScrollTop } from '../lib/scrollContainer';
 import {
   SEED_ACTIVITIES,
   SEED_CHARACTERS,
@@ -1028,11 +1029,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const restoreScrollY = useCallback((y: number) => {
     if (typeof window === 'undefined') return;
-    window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+    setScrollTop(y, 'instant' as ScrollBehavior);
     requestAnimationFrame(() => {
-      window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+      setScrollTop(y, 'instant' as ScrollBehavior);
       requestAnimationFrame(() => {
-        window.scrollTo({ top: y, behavior: 'instant' as ScrollBehavior });
+        setScrollTop(y, 'instant' as ScrollBehavior);
       });
     });
   }, []);
@@ -1053,7 +1054,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCharFlight(null);
       if (typeof window !== 'undefined') {
         const curKey = getScrollKey('koleksi', selectedFandomId);
-        scrollPositionsRef.current[curKey] = window.scrollY;
+        scrollPositionsRef.current[curKey] = getScrollTop();
       }
       if (id && id !== selectedFandomId) {
         const fm = fandoms.find((f) => f.id === id);
@@ -1072,9 +1073,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearToasts();
       const wasClosed = !selectedCharId;
       if (wasClosed && typeof window !== 'undefined') {
-        savedScrollYRef.current = window.scrollY;
+        const curTop = getScrollTop();
+        savedScrollYRef.current = curTop;
         const curKey = getScrollKey(activeMenu, selectedFandomId);
-        scrollPositionsRef.current[curKey] = window.scrollY;
+        scrollPositionsRef.current[curKey] = curTop;
       }
       setQuickPreviewCharId(null);
       const validRect =
@@ -1167,7 +1169,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCharFlight(null);
       if (typeof window !== 'undefined') {
         const curKey = getScrollKey(activeMenu, selectedFandomId);
-        scrollPositionsRef.current[curKey] = window.scrollY;
+        scrollPositionsRef.current[curKey] = getScrollTop();
       }
 
       if (menu === activeMenu) {
@@ -1214,7 +1216,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           const vt = doc.startViewTransition(() => {
             flushSync(applySwitch);
-            window.scrollTo({ top: nextSaved, behavior: 'instant' as ScrollBehavior });
+            setScrollTop(nextSaved, 'instant' as ScrollBehavior);
           });
           vt.finished.finally(() => {
             setVtActive(false);

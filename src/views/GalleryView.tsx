@@ -332,7 +332,7 @@ export const GalleryView: React.FC = () => {
               animate={{ opacity: 1, scale, x: offset.x, y: offset.y }}
               exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
               transition={panRef.current || pinchRef.current ? { duration: 0 } : SPRING_LIQUID}
-              className="max-h-[75vh] max-w-[92vw] object-contain rounded-md select-none"
+              className="max-h-[75svh] max-w-[92vw] object-contain rounded-md select-none"
               draggable={false}
               onClick={(e) => e.stopPropagation()}
             />

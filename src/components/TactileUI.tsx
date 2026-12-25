@@ -10,6 +10,7 @@ import {
 } from '../lib/motionPresets';
 import { subscribeFrame, useVisibleAnimation } from '../lib/frameLoop';
 import { playClick, playRefresh, playToggle } from '../lib/sound';
+import { getScrollMetrics } from '../lib/scrollContainer';
 
 export function useMotionPrefs() {
   const { settings } = useApp();
@@ -48,31 +49,22 @@ interface ScrollRevealProps {
 
 export const ScrollReveal: React.FC<ScrollRevealProps> = ({
   children,
-  direction = 'up',
   delay = 0,
   className = '',
 }) => {
-  const { intensity, isHemat, isNormal, speedFactor } = useMotionPrefs();
+  const { intensity, isHemat, speedFactor } = useMotionPrefs();
 
   if (isHemat) {
     return <div className={className}>{children}</div>;
   }
 
-  const dist = isNormal ? 6 : 10;
-  const initial =
-    direction === 'left'
-      ? { opacity: 1, x: -dist }
-      : direction === 'scale'
-      ? { opacity: 1, scale: isNormal ? 0.99 : 0.975, y: 3 }
-      : { opacity: 1, y: dist };
-
   return (
     <motion.div
-      initial={initial}
-      whileInView={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-      viewport={{ once: true, amount: 'some', margin: '140px 0px' }}
+      initial={{ opacity: 0, y: 12 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 'some', margin: '120px 0px' }}
       transition={{
-        duration: (intensity === 'normal' ? 0.16 : 0.22) * speedFactor,
+        duration: (intensity === 'normal' ? 0.2 : 0.26) * speedFactor,
         ease: [0.22, 1, 0.36, 1],
         delay: Math.min(0.08, delay * 0.5) * speedFactor,
       }}
@@ -859,21 +851,15 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
       bottomStartYRef.current = null;
       return;
     }
-    const y = window.scrollY;
-    const docH = document.documentElement.scrollHeight;
-    const atTop = y <= 4;
-    const atBottom = window.innerHeight + y >= docH - 6;
+    const { scrollTop } = getScrollMetrics();
+    const atTop = scrollTop <= 4;
     startX.current = e.touches[0].clientX;
     if (atTop) {
       startY.current = e.touches[0].clientY;
     } else {
       startY.current = null;
     }
-    if (atBottom) {
-      bottomStartYRef.current = e.touches[0].clientY;
-    } else {
-      bottomStartYRef.current = null;
-    }
+    bottomStartYRef.current = null;
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -897,7 +883,7 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
         bottomStartYRef.current = null;
         return;
       }
-      if (dy > 0 && window.scrollY <= 4) {
+      if (dy > 0 && getScrollMetrics().scrollTop <= 4) {
         const next = Math.min(92, dy * 0.48);
         pullYRef.current = next;
         applyPullStyle(next, false);
@@ -913,18 +899,6 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
           readyRef.current = false;
           setReadyToRelease(false);
         }
-      }
-    }
-    if (bottomStartYRef.current !== null && !isHemat) {
-      const dy = e.touches[0].clientY - bottomStartYRef.current;
-      const docH = document.documentElement.scrollHeight;
-      if (dy < 0 && window.innerHeight + window.scrollY >= docH - 6) {
-        const stretch = Math.max(-22, dy * 0.22);
-        bottomEdgeYRef.current = stretch;
-        applyBottomStretch(stretch, false);
-      } else if (bottomEdgeYRef.current !== 0) {
-        bottomEdgeYRef.current = 0;
-        applyBottomStretch(0, false);
       }
     }
   };

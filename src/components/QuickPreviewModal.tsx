@@ -85,7 +85,7 @@ export const QuickPreviewModal: React.FC = () => {
               dragElastic={{ top: 0.04, bottom: 0.48 }}
               onDragEnd={handleDragEnd}
               onClick={(e) => e.stopPropagation()}
-              className="w-full sm:max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl liquid-glass-heavy liquid-glass-sheen shadow-2xl pb-safe"
+              className="w-full sm:max-w-md max-h-[92svh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-3xl liquid-glass-heavy liquid-glass-sheen shadow-2xl pb-safe"
             >
               {/* Color-block artwork stage */}
               <div

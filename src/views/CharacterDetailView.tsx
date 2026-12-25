@@ -1288,7 +1288,7 @@ export const CharacterDetailView: React.FC = () => {
           dragElastic={0.28}
           onDragEnd={handleStageDragEnd}
           data-no-swipe="true"
-          className="relative lg:w-[44%] xl:w-[42%] h-[48vh] lg:h-full shrink-0 flex items-end justify-center overflow-hidden touch-pan-y"
+          className="relative lg:w-[44%] xl:w-[42%] h-[48svh] lg:h-full shrink-0 flex items-end justify-center overflow-hidden touch-pan-y"
           style={{
             backgroundColor: accent,
             backgroundImage: `linear-gradient(165deg, ${accent} 0%, ${shadeHex(accent, -18)} 100%)`,
@@ -1442,11 +1442,11 @@ export const CharacterDetailView: React.FC = () => {
       {/* Mobile Heavy Liquid Glass Draggable Bottom Sheet — pure GPU y-transform, blur off while moving */}
       <div
         ref={mobileSheetSwipeRef}
-        className="lg:hidden absolute inset-x-0 bottom-0 h-[88dvh] z-30 pointer-events-none"
+        className="lg:hidden absolute inset-x-0 bottom-0 h-[88svh] z-30 pointer-events-none"
       >
         <motion.div
           animate={{
-            y: sheetExpanded ? 0 : '32dvh',
+            y: sheetExpanded ? 0 : '32svh',
           }}
           transition={getIntensityTransition(intensity, SPRING_SNAP, speed)}
           onAnimationStart={() => setSheetMoving(true)}
@@ -1475,7 +1475,7 @@ export const CharacterDetailView: React.FC = () => {
           <div
             onScroll={handleSheetScroll}
             className={`flex-1 overflow-y-auto overscroll-contain px-5 ${
-              sheetExpanded ? 'pb-8' : 'pb-[calc(32dvh+2rem)]'
+              sheetExpanded ? 'pb-8' : 'pb-[calc(32svh+2rem)]'
             }`}
           >
             {InfoPanelContent}
@@ -1509,7 +1509,7 @@ export const CharacterDetailView: React.FC = () => {
                 transition={getIntensityTransition(intensity, SPRING_BOUNCY)}
                 src={zoomSrc}
                 alt={character.name}
-                className="max-h-[90vh] max-w-[92vw] object-contain rounded-xl shadow-2xl"
+                className="max-h-[90svh] max-w-[92vw] object-contain rounded-xl shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               />
             </motion.div>

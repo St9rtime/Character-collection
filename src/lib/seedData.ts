@@ -10,13 +10,15 @@ import type {
   TierList,
 } from '../types';
 
-export const RAKA_IMG = '/src/assets/images/char_raka_fullbody_1798186577442.jpg';
-export const NARA_IMG = '/src/assets/images/char_nara_fullbody_1798186577469.jpg';
-export const KIRA_IMG = '/src/assets/images/char_kira_fullbody_1798186579637.jpg';
+const BASE = import.meta.env.BASE_URL || './';
 
-export const COVER_AKSARA = '/src/assets/images/fandom_aksara_cover_1798186578809.jpg';
-export const COVER_SIBER = '/src/assets/images/fandom_siber_cover_1798186581053.jpg';
-export const COVER_ORISINAL = '/src/assets/images/fandom_orisinal_cover_1798186580739.jpg';
+export const RAKA_IMG = `${BASE}src/assets/images/char_raka_fullbody_1798186577442.jpg`;
+export const NARA_IMG = `${BASE}src/assets/images/char_nara_fullbody_1798186577469.jpg`;
+export const KIRA_IMG = `${BASE}src/assets/images/char_kira_fullbody_1798186579637.jpg`;
+
+export const COVER_AKSARA = `${BASE}src/assets/images/fandom_aksara_cover_1798186578809.jpg`;
+export const COVER_SIBER = `${BASE}src/assets/images/fandom_siber_cover_1798186581053.jpg`;
+export const COVER_ORISINAL = `${BASE}src/assets/images/fandom_orisinal_cover_1798186580739.jpg`;
 
 export const SEED_FANDOMS: Fandom[] = [
   {

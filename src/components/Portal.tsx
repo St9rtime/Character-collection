@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { getScrollContainer } from '../lib/scrollContainer';
 
 interface PortalProps {
   children: React.ReactNode;
@@ -24,10 +25,11 @@ export const Portal: React.FC<PortalProps> = ({ children }) => {
 let lockCount = 0;
 let savedHtmlOverflow = '';
 let savedBodyOverflow = '';
+let savedMainOverflowY = '';
 let savedOverscroll = '';
 
 /**
- * Reference-counted background scroll lock that keeps window.scrollY intact
+ * Reference-counted background scroll lock that keeps the main container scrollTop intact
  * while preventing background page scrolling behind full-screen overlays/modals.
  */
 export function useBodyScrollLock(locked: boolean) {
@@ -40,6 +42,11 @@ export function useBodyScrollLock(locked: boolean) {
       document.documentElement.style.overflow = 'hidden';
       document.body.style.overflow = 'hidden';
       document.documentElement.style.overscrollBehavior = 'none';
+      const mainEl = getScrollContainer();
+      if (mainEl) {
+        savedMainOverflowY = mainEl.style.overflowY;
+        mainEl.style.overflowY = 'hidden';
+      }
     }
     lockCount += 1;
     return () => {
@@ -48,6 +55,10 @@ export function useBodyScrollLock(locked: boolean) {
         document.documentElement.style.overflow = savedHtmlOverflow;
         document.body.style.overflow = savedBodyOverflow;
         document.documentElement.style.overscrollBehavior = savedOverscroll;
+        const mainEl = getScrollContainer();
+        if (mainEl) {
+          mainEl.style.overflowY = savedMainOverflowY;
+        }
       }
     };
   }, [locked]);

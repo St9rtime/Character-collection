@@ -205,7 +205,7 @@ const MainRouter: React.FC = () => {
 
   if (!ready) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-white dark:bg-[#14161B] text-[#111318] dark:text-[#F3F5F8] gap-3">
+      <div className="h-full flex flex-col items-center justify-center bg-white dark:bg-[#14161B] text-[#111318] dark:text-[#F3F5F8] gap-3">
         <div className="w-12 h-12 rounded-xl bg-[#0047FF] text-white font-display font-extrabold text-lg flex items-center justify-center shadow-lg">
           KK
         </div>

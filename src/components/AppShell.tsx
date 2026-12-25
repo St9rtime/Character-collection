@@ -42,6 +42,7 @@ import {
   playSheetOpen,
   playToggle,
 } from '../lib/sound';
+import { SCROLL_CONTAINER_ID, registerScrollContainer } from '../lib/scrollContainer';
 
 export const MENU_ICONS: Record<MenuId, React.ComponentType<{ size?: number; className?: string }>> = {
   beranda: Home,
@@ -84,11 +85,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [showBackToTop, setShowBackToTop] = useState(false);
   const pendingMenuRef = useRef<MenuId | null>(null);
   const anchorScrollRef = useRef(0);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const { isHemat, speed, speedFactor } = useMotionPrefs();
+
+  const setMainScrollEl = React.useCallback((el: HTMLElement | null) => {
+    mainScrollRef.current = el;
+    registerScrollContainer(el);
+  }, []);
 
   useBodyScrollLock(drawerOpen);
 
-  const { scrollYProgress } = useScroll();
+  const { scrollYProgress } = useScroll({ container: mainScrollRef });
   const smoothProgress = useSpring(scrollYProgress, {
     stiffness: 260,
     damping: 32,
@@ -97,7 +104,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   useEffect(() => {
     const sync = () => {
-      const y = typeof window !== 'undefined' ? window.scrollY : 0;
+      const y = mainScrollRef.current ? mainScrollRef.current.scrollTop : 0;
       anchorScrollRef.current = Math.max(0, y);
       setBarsHidden(false);
       setHeaderCompact(y > 36);
@@ -117,13 +124,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   }, [drawerOpen, selectedCharId]);
 
   useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
     let ticking = false;
     const THRESHOLD = 8;
     const onScroll = () => {
       if (ticking) return;
       ticking = true;
       window.requestAnimationFrame(() => {
-        const y = Math.max(0, window.scrollY);
+        const y = Math.max(0, el.scrollTop);
         const delta = y - anchorScrollRef.current;
 
         setHeaderCompact(y > 36);
@@ -142,8 +151,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         ticking = false;
       });
     };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
   }, [drawerOpen, selectedCharId]);
 
   const triggerSearch = () => {
@@ -376,23 +385,23 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       </div>
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 relative z-10">
-        {/* Solid Mobile Fixed Header — slides offscreen + fades on scroll down (240ms), gentle spring return on scroll up (320ms) */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden relative z-10">
+        {/* Solid Mobile Fixed Header — slides offscreen + fades on scroll down (transform only, constant height) */}
         {!selectedCharId && (
           <motion.header
             initial={false}
             animate={{ y: barsHidden ? -80 : 0, opacity: barsHidden ? 0 : 1 }}
             transition={barTransition}
-            className={`lg:hidden fixed top-0 left-0 right-0 z-30 ${
-              headerCompact ? 'px-3 pt-2' : 'px-0 pt-0'
-            } ${barsHidden ? 'pointer-events-none' : 'pointer-events-auto'}`}
+            className={`lg:hidden fixed top-0 left-0 right-0 z-30 h-[54px] px-0 pt-0 ${
+              barsHidden ? 'pointer-events-none' : 'pointer-events-auto'
+            }`}
             style={!isHemat ? ({ viewTransitionName: 'kk-header' } as React.CSSProperties) : undefined}
           >
           <div
-            className={`px-4 flex items-center justify-between bg-white dark:bg-[#14161B] ${
+            className={`h-[54px] px-4 flex items-center justify-between bg-white dark:bg-[#14161B] border-b transition-shadow duration-200 ${
               headerCompact
-                ? 'h-[48px] rounded-2xl border border-[#111318]/14 dark:border-white/16 shadow-lg'
-                : 'h-[54px] rounded-none border-b border-[#111318]/10 dark:border-white/12 shadow-[0_2px_10px_rgba(17,19,24,0.06)]'
+                ? 'border-[#111318]/14 dark:border-white/16 shadow-lg'
+                : 'border-[#111318]/10 dark:border-white/12 shadow-[0_2px_10px_rgba(17,19,24,0.06)]'
             }`}
           >
             <TactileButton
@@ -441,8 +450,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </motion.header>
         )}
 
-        {/* View Content with generous top & bottom clearance + isolated z-10 content layer */}
-        <main className="relative z-10 isolate flex-1 min-w-0 pt-[54px] lg:pt-0 pb-[calc(9.75rem+env(safe-area-inset-bottom))] lg:pb-12">
+        {/* Single dedicated scroll container so mobile browser chrome stays stationary */}
+        <main
+          id={SCROLL_CONTAINER_ID}
+          ref={setMainScrollEl}
+          className="relative z-10 isolate flex-1 min-w-0 min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-none soft-scroll pt-[54px] lg:pt-0 pb-[calc(9.75rem+env(safe-area-inset-bottom))] lg:pb-12"
+        >
           <PullToRefresh onRefresh={handlePullRefresh}>
             <div className="w-full max-w-[1260px] mx-auto px-4 sm:px-6 lg:px-10 pt-5 pb-4 lg:py-8">
               {children}
@@ -580,7 +593,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 dragConstraints={{ top: 0, bottom: 0 }}
                 dragElastic={{ top: 0.04, bottom: 0.5 }}
                 onDragEnd={handleDrawerDragEnd}
-                className="pointer-events-auto w-full max-h-[84vh] rounded-t-3xl bg-white dark:bg-[#181B23] border-t border-[#111318]/12 dark:border-white/14 shadow-[0_-18px_50px_rgba(0,0,0,0.32)] flex flex-col pb-safe overflow-hidden overscroll-contain"
+                className="pointer-events-auto w-full max-h-[84svh] rounded-t-3xl bg-white dark:bg-[#181B23] border-t border-[#111318]/12 dark:border-white/14 shadow-[0_-18px_50px_rgba(0,0,0,0.32)] flex flex-col pb-safe overflow-hidden overscroll-contain"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="w-11 h-1.5 rounded-full bg-[#111318]/25 dark:bg-white/30 mx-auto mt-3 mb-1.5 cursor-grab active:cursor-grabbing shrink-0" />
@@ -641,7 +654,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             onClick={() => {
               playNav();
-              window.scrollTo({ top: 0, behavior: isHemat ? 'auto' : 'smooth' });
+              mainScrollRef.current?.scrollTo({ top: 0, behavior: isHemat ? 'auto' : 'smooth' });
             }}
             aria-label="Kembali ke atas"
             title="Kembali ke atas"

@@ -99,8 +99,8 @@ export const AchievementsView: React.FC = () => {
             <motion.button
               key={b.id}
               type="button"
-              initial={isHemat ? false : { opacity: 0.85, y: 8, scale: 0.985 }}
-              whileInView={{ opacity: 1, y: 0, scale: 1 }}
+              initial={isHemat ? false : { opacity: 0, y: 12 }}
+              whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, amount: 'some', margin: '100px 0px' }}
               animate={
                 isHemat

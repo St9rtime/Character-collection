@@ -25,6 +25,7 @@ import { SPRING_BOUNCY, SPRING_SNAP } from '../lib/motionPresets';
 import { playClick, playPop, playRefresh, playSheetOpen } from '../lib/sound';
 import { useVisibleAnimation } from '../lib/frameLoop';
 import { useLongPressBinder } from '../lib/useLongPress';
+import { scrollContainerRef } from '../lib/scrollContainer';
 
 export const HomeView: React.FC = () => {
   const {
@@ -60,11 +61,12 @@ export const HomeView: React.FC = () => {
   const pendingParallaxRef = useRef<{ x: number; y: number } | null>(null);
   const { scrollYProgress: heroScroll } = useScroll({
     target: heroSectionRef,
+    container: scrollContainerRef,
     offset: ['start start', 'end start'],
   });
-  const heroScrollY = useTransform(heroScroll, [0, 1], [0, isHemat ? 0 : 34]);
-  const heroScrollScale = useTransform(heroScroll, [0, 1], [1, isHemat ? 1 : 0.94]);
-  const heroOrbScrollY = useTransform(heroScroll, [0, 1], [0, isHemat ? 0 : -24]);
+  const heroScrollY = useTransform(heroScroll, [0, 1], [0, isHemat ? 0 : 28]);
+  const heroScrollScale = 1;
+  const heroOrbScrollY = useTransform(heroScroll, [0, 1], [0, isHemat ? 0 : -20]);
 
   useEffect(() => {
     return () => {
