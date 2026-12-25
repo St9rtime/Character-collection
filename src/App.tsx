@@ -219,16 +219,16 @@ const MainRouter: React.FC = () => {
       <LiquidGlassFilters />
       <AppShell>
         <div
-          className="relative"
-          style={!isHemat ? ({ viewTransitionName: 'kk-page' } as React.CSSProperties) : undefined}
+          className="relative w-full max-w-full overflow-x-hidden"
+          style={vtActive && !isHemat ? ({ viewTransitionName: 'kk-page' } as React.CSSProperties) : undefined}
         >
           {visitedMenus.map((menuId) => {
             const isActive = menuId === activeMenu;
             const isExiting = !isHemat && exitingMenu?.id === menuId && !isActive;
             const wrapperClass = isActive
-              ? 'relative z-10 block'
+              ? 'relative z-10 block w-full'
               : isExiting
-                ? 'block absolute inset-x-0 top-0 z-0 pointer-events-none'
+                ? 'block w-full absolute inset-x-0 top-0 z-0 pointer-events-none'
                 : 'hidden';
 
             return (
@@ -252,6 +252,7 @@ const MainRouter: React.FC = () => {
                     initial={{ opacity: 1, x: 0 }}
                     animate={{ opacity: 0, x: -exitingMenu.dir * 12 }}
                     transition={{ duration: 0.11 * speedFactor, ease: PAGE_EASE }}
+                    className="w-full"
                   >
                     {renderMenuView(menuId)}
                   </motion.div>

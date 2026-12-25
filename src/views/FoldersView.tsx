@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, FolderOpen, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -6,16 +6,16 @@ import { shadeHex } from '../lib/imageUtils';
 import { uid } from '../lib/db';
 import type { CharacterFolder } from '../types';
 import { CharImage } from '../components/CharImage';
+import { Glass } from '../components/Glass';
 import { Portal, useBodyScrollLock } from '../components/Portal';
-import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
-import { SPRING_BOUNCY, SPRING_LIQUID, SPRING_SNAP } from '../lib/motionPresets';
+import { AnimatedTitle, EmptyStateIllustration, SafePressButton, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_BOUNCY, SPRING_GLASS } from '../lib/motionPresets';
 import { playClick, playSheetClose, playSheetOpen, playSuccess } from '../lib/sound';
 
 export const FoldersView: React.FC = () => {
   const { folders, characters, saveFolder, deleteFolder, openCharacter, pushToast } = useApp();
   const { isHemat } = useMotionPrefs();
   const [openedId, setOpenedId] = useState<string | null>(null);
-  const openedSectionRef = useRef<HTMLElement | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   useBodyScrollLock(modalOpen);
   const [editId, setEditId] = useState<string | null>(null);
@@ -25,7 +25,7 @@ export const FoldersView: React.FC = () => {
   const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [nameShake, setNameShake] = useState(false);
 
-  const openEditor = (fd?: CharacterFolder) => {
+  const openEditor = useCallback((fd?: CharacterFolder) => {
     if (fd) {
       setEditId(fd.id);
       setName(fd.name);
@@ -40,7 +40,14 @@ export const FoldersView: React.FC = () => {
       setPickedIds([]);
     }
     setModalOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onNewFolder = () => openEditor();
+    window.addEventListener('kk-open-new-folder', onNewFolder);
+    return () => window.removeEventListener('kk-open-new-folder', onNewFolder);
+  }, [openEditor]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,21 +68,6 @@ export const FoldersView: React.FC = () => {
     playSuccess();
     pushToast({ text: `Folder "${name.trim()}" disimpan.`, kind: 'success' });
   };
-
-  const openedFolder = folders.find((f) => f.id === openedId) || null;
-
-  useEffect(() => {
-    if (!openedId) return;
-    const raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        openedSectionRef.current?.scrollIntoView({
-          behavior: isHemat ? 'auto' : 'smooth',
-          block: 'start',
-        });
-      });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [openedId, isHemat]);
 
   return (
     <div className="space-y-6 pb-[calc(1.5rem+env(safe-area-inset-bottom))] lg:pb-0">
@@ -103,7 +95,7 @@ export const FoldersView: React.FC = () => {
           icon={<FolderOpen size={24} />}
         />
       ) : (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 pt-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 pt-4 items-start">
         {folders.map((fd, fIdx) => {
           const isOpen = openedId === fd.id;
           const items = fd.characterIds
@@ -189,7 +181,6 @@ export const FoldersView: React.FC = () => {
                     rotateX: isOpen ? 28 : 0,
                     y: isOpen ? 6 : 0,
                   }}
-                  whileTap={isHemat ? undefined : { scale: 0.97 }}
                   transition={isHemat ? { duration: 0.14 } : SPRING_BOUNCY}
                 >
                   <div className="flex items-center justify-between">
@@ -226,89 +217,98 @@ export const FoldersView: React.FC = () => {
                   <Trash2 size={13} /> Hapus
                 </button>
               </div>
+
+              {/* Stage 5.1: Inline expandable contents directly beneath the clicked folder (zero jump, zero gap) */}
+              <AnimatePresence initial={false}>
+                {isOpen && (
+                  <motion.div
+                    key={`inline-${fd.id}`}
+                    initial={isHemat ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={isHemat ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                    transition={isHemat ? { duration: 0.1 } : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <Glass
+                      variant="card-lite"
+                      sheen={false}
+                      className="rounded-xl p-4 space-y-3 mt-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <h2 className="font-display font-extrabold text-base text-[#111318] dark:text-white truncate">
+                            {fd.name}
+                          </h2>
+                          <p className="text-xs text-[#111318]/60 dark:text-white/60 truncate">
+                            {fd.description || `${items.length} karakter`}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSheetClose();
+                            setOpenedId(null);
+                          }}
+                          className="p-1.5 rounded-lg glass-btn text-[#111318]/75 dark:text-white/75 shrink-0"
+                          aria-label="Tutup panel"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+                      {items.length === 0 ? (
+                        <div className="py-6 text-center text-xs text-[#111318]/55 dark:text-white/55">
+                          Belum ada karakter di folder ini. Ketuk &ldquo;Edit isi&rdquo; untuk menambahkan.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-3">
+                          {items.map((c, idx) => (
+                            <motion.div
+                              key={c.id}
+                              initial={isHemat ? false : { opacity: 0, y: 10 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={isHemat ? { duration: 0.1 } : { ...SPRING_GLASS, delay: Math.min(0.18, idx * 0.03) }}
+                            >
+                              <SafePressButton
+                                pressScale={0.97}
+                                onClick={(e) => {
+                                  playClick();
+                                  openCharacter(c.id, e.currentTarget.getBoundingClientRect());
+                                }}
+                                className="w-full rounded-lg overflow-hidden bg-white dark:bg-[#14161B] text-left group block shadow-sm"
+                              >
+                                <div
+                                  className="h-36 flex items-end justify-center pt-2 overflow-hidden"
+                                  style={{ backgroundColor: c.themeColor }}
+                                >
+                                  <CharImage
+                                    src={c.fullBodyUrl || c.avatarUrl}
+                                    alt={c.name}
+                                    accent={c.themeColor}
+                                    fit="contain"
+                                    position="object-bottom"
+                                    transparentBg
+                                    lazy
+                                    maxDim={420}
+                                    className="h-full w-full transition-transform duration-300 group-hover:scale-105"
+                                  />
+                                </div>
+                                <div className="p-2.5 font-display font-bold text-xs truncate text-[#111318] dark:text-white">
+                                  {c.name}
+                                </div>
+                              </SafePressButton>
+                            </motion.div>
+                          ))}
+                        </div>
+                      )}
+                    </Glass>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           );
         })}
       </div>
       )}
-
-      {/* Opened Folder Contents Panel */}
-      <AnimatePresence initial={false}>
-        {openedFolder && (
-          <motion.section
-            ref={openedSectionRef}
-            key={openedFolder.id}
-            initial={isHemat ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={isHemat ? { opacity: 0 } : { opacity: 0, y: 10, scale: 0.98 }}
-            transition={isHemat ? { duration: 0.14 } : SPRING_LIQUID}
-            className="rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] p-5 sm:p-6 space-y-4 scroll-mt-20"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-display font-extrabold text-xl text-[#111318] dark:text-white">
-                  {openedFolder.name}
-                </h2>
-                <p className="text-xs text-[#111318]/60 dark:text-white/60">
-                  {openedFolder.description || `${openedFolder.characterIds.length} karakter`}
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  playSheetClose();
-                  setOpenedId(null);
-                }}
-                className="p-2 rounded-md hover:bg-white dark:hover:bg-[#14161B]"
-                aria-label="Tutup panel"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              {openedFolder.characterIds
-                .map((id) => characters.find((c) => c.id === id))
-                .filter(Boolean)
-                .map((c, idx) => {
-                  if (!c) return null;
-                  return (
-                    <motion.button
-                      key={c.id}
-                      initial={isHemat ? false : { opacity: 0, y: 14, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      whileTap={isHemat ? undefined : { scale: 0.95 }}
-                      transition={isHemat ? { duration: 0.12 } : { ...SPRING_SNAP, delay: idx * 0.04 }}
-                      onClick={(e) => {
-                        playClick();
-                        openCharacter(c.id, e.currentTarget.getBoundingClientRect());
-                      }}
-                      className="rounded-lg overflow-hidden bg-white dark:bg-[#14161B] text-left group"
-                    >
-                      <div
-                        className="h-44 flex items-end justify-center pt-2 overflow-hidden"
-                        style={{ backgroundColor: c.themeColor }}
-                      >
-                        <CharImage
-                          src={c.fullBodyUrl || c.avatarUrl}
-                          alt={c.name}
-                          accent={c.themeColor}
-                          fit="contain"
-                          position="object-bottom"
-                          transparentBg
-                          lazy
-                          maxDim={420}
-                          className="h-full w-full transition-transform duration-300 group-hover:scale-105"
-                        />
-                      </div>
-                      <div className="p-3 font-display font-bold text-sm truncate text-[#111318] dark:text-white">
-                        {c.name}
-                      </div>
-                    </motion.button>
-                  );
-                })}
-            </div>
-          </motion.section>
-        )}
-      </AnimatePresence>
 
       {/* Modal Add/Edit Folder */}
       <Portal>

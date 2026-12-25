@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Circle, Compass, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -24,6 +24,16 @@ export const HuntListView: React.FC = () => {
   const [priority, setPriority] = useState<HuntItem['priority']>('sedang');
   const [notes, setNotes] = useState('');
   const [nameShake, setNameShake] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onNewHunt = () => {
+      nameInputRef.current?.focus();
+    };
+    window.addEventListener('kk-open-new-hunt', onNewHunt);
+    return () => window.removeEventListener('kk-open-new-hunt', onNewHunt);
+  }, []);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,6 +83,7 @@ export const HuntListView: React.FC = () => {
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <motion.input
+            ref={nameInputRef}
             value={name}
             onChange={(e) => setName(e.target.value)}
             animate={nameShake && !isHemat ? { x: [0, -7, 7, -4, 0] } : undefined}

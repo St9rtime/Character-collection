@@ -72,6 +72,14 @@ export const AmbientBackground: React.FC = () => {
     return MENU_PALETTES[activeMenu] || MENU_PALETTES.beranda;
   }, [activeMenu, selectedCharId, selectedFandomId, characters, fandoms]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.style.setProperty(
+      '--kk-universe-shadow',
+      hexWithAlpha(palette[0] || '#0047FF', 0.22)
+    );
+  }, [palette]);
+
   const isAnimated =
     settings.animationsEnabled &&
     settings.motionIntensity !== 'hemat' &&

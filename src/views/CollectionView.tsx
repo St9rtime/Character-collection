@@ -28,7 +28,7 @@ import { uid } from '../lib/db';
 import type { Character, CustomFieldDef, CustomFieldType, Fandom, MotionIntensity } from '../types';
 import { CharImage, decodeImageUrl, isImageDecoded, primeCharImageCache } from '../components/CharImage';
 import { Portal, useBodyScrollLock } from '../components/Portal';
-import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
+import { AnimatedTitle, EmptyStateIllustration, SafePressButton, useMotionPrefs, useSafePress } from '../components/TactileUI';
 import { useVisibleAnimation } from '../lib/frameLoop';
 import { useLongPressBinder } from '../lib/useLongPress';
 import { SPRING_BOUNCY, SPRING_LIQUID, SPRING_SNAP, burstHeartConfetti } from '../lib/motionPresets';
@@ -42,6 +42,7 @@ const TiltCard: React.FC<{
   const ref = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
   const pendingRef = useRef<{ x: number; y: number; touch: boolean } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; locked: 'tilt' | 'scroll' | null; id: number } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -49,9 +50,21 @@ const TiltCard: React.FC<{
     };
   }, []);
 
-  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const resetTilt = useCallback(() => {
+    pendingRef.current = null;
+    touchStartRef.current = null;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (!ref.current) return;
+    ref.current.style.setProperty('--tc-op', '0');
+    ref.current.style.transform = '';
+  }, []);
+
+  const applyTilt = useCallback((x: number, y: number, touch: boolean) => {
     if (disabled || !ref.current) return;
-    pendingRef.current = { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' };
+    pendingRef.current = { x, y, touch };
     if (rafRef.current) return;
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
@@ -66,33 +79,54 @@ const TiltCard: React.FC<{
       el.style.setProperty('--tc-op', '1');
       const px = rx - 0.5;
       const py = ry - 0.5;
-      const mult = p.touch ? 6 : 10;
-      el.style.transform = `perspective(760px) translateY(-3px) rotateX(${(-py * mult).toFixed(2)}deg) rotateY(${(px * mult).toFixed(2)}deg) scale3d(1.018,1.018,1)`;
+      const mult = p.touch ? 5 : 9;
+      el.style.transform = `perspective(760px) rotateX(${(-py * mult).toFixed(2)}deg) rotateY(${(px * mult).toFixed(2)}deg)`;
     });
+  }, [disabled]);
+
+  const handleDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    if (e.pointerType === 'touch') {
+      touchStartRef.current = { x: e.clientX, y: e.clientY, locked: null, id: e.pointerId };
+      return;
+    }
+    applyTilt(e.clientX, e.clientY, false);
   };
 
-  const handleLeave = () => {
-    pendingRef.current = null;
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
+  const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    if (e.pointerType === 'touch') {
+      const ts = touchStartRef.current;
+      if (!ts || ts.id !== e.pointerId || ts.locked === 'scroll') return;
+      const dx = e.clientX - ts.x;
+      const dy = e.clientY - ts.y;
+      if (!ts.locked) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        // Cancel immediately on vertical scroll intent so card never tilts or shifts
+        if (Math.abs(dx) <= Math.abs(dy) * 2) {
+          ts.locked = 'scroll';
+          resetTilt();
+          return;
+        }
+        ts.locked = 'tilt';
+      }
+      applyTilt(e.clientX, e.clientY, true);
+      return;
     }
-    if (!ref.current) return;
-    ref.current.style.setProperty('--tc-op', '0');
-    ref.current.style.transform = 'perspective(760px) translateY(0px) rotateX(0deg) rotateY(0deg) scale3d(1,1,1)';
+    applyTilt(e.clientX, e.clientY, false);
   };
 
   return (
     <div
       ref={ref}
+      onPointerDown={handleDown}
       onPointerMove={handleMove}
-      onPointerDown={handleMove}
       onPointerUp={(e) => {
-        if (e.pointerType === 'touch') handleLeave();
+        if (e.pointerType === 'touch') resetTilt();
       }}
-      onPointerCancel={handleLeave}
-      onPointerLeave={handleLeave}
-      className={`relative rounded-xl transition-transform duration-200 ease-out hover:will-change-transform active:will-change-transform ${className}`}
+      onPointerCancel={resetTilt}
+      onPointerLeave={resetTilt}
+      className={`relative rounded-xl transition-transform duration-200 ease-out ${className}`}
     >
       {children}
       {!disabled && <div aria-hidden="true" className="tilt-sheen rounded-xl" />}
@@ -157,8 +191,8 @@ const FandomPortalCard = React.memo<{
   onDelete: (id: string) => void;
 }>(({ fm, idx, total, count, isHemat, onOpen, onTogglePin, onMove, onEdit, onDelete }) => (
   <motion.article
-    initial={isHemat ? false : { opacity: 1, y: 10, scale: 0.985 }}
-    animate={{ opacity: 1, y: 0, scale: 1 }}
+    initial={isHemat ? false : { opacity: 0, y: 12 }}
+    animate={{ opacity: 1, y: 0 }}
     transition={
       isHemat
         ? { duration: 0.1 }
@@ -167,14 +201,13 @@ const FandomPortalCard = React.memo<{
     className="group flex flex-col space-y-3"
   >
     <TiltCard disabled={isHemat}>
-      <motion.button
-        whileTap={isHemat ? undefined : { scale: 0.96 }}
-        transition={SPRING_BOUNCY}
+      <SafePressButton
+        pressScale={0.97}
         onClick={() => {
           playNav();
           onOpen(fm.id);
         }}
-        className="relative h-52 w-full rounded-lg overflow-hidden text-left shadow-sm"
+        className="relative h-52 w-full rounded-lg overflow-hidden text-left shadow-sm block"
         style={{ backgroundColor: fm.color }}
       >
         {fm.coverUrl && <FandomCoverImg src={fm.coverUrl} alt={fm.name} disabled={isHemat} />}
@@ -193,7 +226,7 @@ const FandomPortalCard = React.memo<{
             {fm.name}
           </h3>
         </div>
-      </motion.button>
+      </SafePressButton>
     </TiltCard>
 
     <div className="space-y-2 flex-1 flex flex-col justify-between">
@@ -282,17 +315,39 @@ const CollectionGridCard = React.memo<{
   onOpenChar,
   onOpenRadial,
   onToggleFav,
-}) => (
+}) => {
+  const { pressed, handlers: pressHandlers } = useSafePress(isHemat);
+  const lpBind = bindQuickPreview(c);
+  return (
   <motion.div
-    initial={isHemat ? false : { opacity: 1, y: 6, scale: 0.985 }}
-    animate={{ opacity: 1, y: 0, scale: 1 }}
+    initial={isHemat ? false : { opacity: 0, y: 12 }}
+    animate={{ opacity: 1, y: 0, scale: pressed ? 0.97 : 1 }}
     transition={
       isHemat
         ? { duration: 0.08 }
         : { duration: 0.18, ease: [0.22, 1, 0.36, 1], delay: Math.min(5, idx) * 0.02 }
     }
-    whileTap={isHemat ? undefined : { scale: 0.96 }}
-    {...bindQuickPreview(c)}
+    {...lpBind}
+    onPointerDown={(e) => {
+      pressHandlers.onPointerDown(e);
+      lpBind.onPointerDown?.(e);
+    }}
+    onPointerMove={(e) => {
+      pressHandlers.onPointerMove(e);
+      lpBind.onPointerMove?.(e);
+    }}
+    onPointerUp={() => {
+      pressHandlers.onPointerUp();
+      lpBind.onPointerUp?.();
+    }}
+    onPointerCancel={() => {
+      pressHandlers.onPointerCancel();
+      lpBind.onPointerCancel?.();
+    }}
+    onPointerLeave={() => {
+      pressHandlers.onPointerLeave();
+      lpBind.onPointerLeave?.();
+    }}
     onContextMenu={(e) => {
       if (!selectMode) {
         e.preventDefault();
@@ -384,7 +439,8 @@ const CollectionGridCard = React.memo<{
       </div>
     </div>
   </motion.div>
-));
+  );
+});
 
 export const CollectionView: React.FC = () => {
   const {
@@ -477,6 +533,13 @@ export const CollectionView: React.FC = () => {
     }
     setFandomModalOpen(true);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onNewFandom = () => openFandomEditor();
+    window.addEventListener('kk-open-new-fandom', onNewFandom);
+    return () => window.removeEventListener('kk-open-new-fandom', onNewFandom);
+  }, [openFandomEditor]);
 
   const handleSaveFandom = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1006,7 +1069,7 @@ export const CollectionView: React.FC = () => {
         <select
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SortMode)}
-          className="min-h-[42px] px-3 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-xs font-bold"
+          className="min-h-[42px] px-3 rounded-xl glass-btn text-[#111318] dark:text-white text-xs font-bold"
         >
           <option value="newest">Terbaru</option>
           <option value="name">Nama (A–Z)</option>

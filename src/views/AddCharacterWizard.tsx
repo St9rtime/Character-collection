@@ -1216,11 +1216,12 @@ export const AddCharacterWizard: React.FC = () => {
             >
               <CharImage
                 src={form.fullBodyUrl || form.avatarUrl}
-                alt={form.name || 'Karakter Baru'}
+                alt={form.name.trim() || 'Nama karakter'}
                 accent={form.themeColor}
                 fit="contain"
                 position="object-bottom"
                 transparentBg
+                fallbackOnAccent
                 className="h-full w-full"
               />
             </div>

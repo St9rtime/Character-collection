@@ -4,13 +4,14 @@ import { Check, RefreshCw, Sparkles } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
   SPRING_BOUNCY,
+  SPRING_GLASS,
   SPRING_SNAP,
   getIntensityTransition,
   getSpeedMultiplier,
 } from '../lib/motionPresets';
 import { subscribeFrame, useVisibleAnimation } from '../lib/frameLoop';
 import { playClick, playRefresh, playToggle } from '../lib/sound';
-import { getScrollMetrics } from '../lib/scrollContainer';
+import { getScrollMetrics, scrollContainerRef } from '../lib/scrollContainer';
 
 export function useMotionPrefs() {
   const { settings } = useApp();
@@ -37,8 +38,59 @@ export function useMotionPrefs() {
 }
 
 /**
- * Scroll-triggered staggered reveal wrapper (GPU transform + opacity only).
- * Uses viewport amount 'some' so tall cards on small screens never get stuck invisible.
+ * Press state hook that cancels immediately when finger moves > 8px
+ * so vertical scrolling never triggers unintended card/button shrink.
+ */
+export function useSafePress(disabled = false) {
+  const [pressed, setPressed] = useState(false);
+  const startRef = useRef<{ x: number; y: number; id: number } | null>(null);
+
+  const cancel = useCallback(() => {
+    startRef.current = null;
+    setPressed(false);
+  }, []);
+
+  const onPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (disabled || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      startRef.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      setPressed(true);
+    },
+    [disabled]
+  );
+
+  const onPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const s = startRef.current;
+      if (!s || s.id !== e.pointerId) return;
+      const dx = e.clientX - s.x;
+      const dy = e.clientY - s.y;
+      if (dx * dx + dy * dy > 64) {
+        startRef.current = null;
+        setPressed(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (disabled) cancel();
+  }, [disabled, cancel]);
+
+  return {
+    pressed,
+    handlers: {
+      onPointerDown,
+      onPointerMove,
+      onPointerUp: cancel,
+      onPointerCancel: cancel,
+      onPointerLeave: cancel,
+    },
+  };
+}
+
+/**
+ * Scroll-triggered staggered reveal wrapper (GPU opacity + translateY 12px only, no scale, once per card).
  */
 interface ScrollRevealProps {
   children: React.ReactNode;
@@ -53,8 +105,9 @@ export const ScrollReveal: React.FC<ScrollRevealProps> = ({
   className = '',
 }) => {
   const { intensity, isHemat, speedFactor } = useMotionPrefs();
+  const [done, setDone] = useState(false);
 
-  if (isHemat) {
+  if (isHemat || done) {
     return <div className={className}>{children}</div>;
   }
 
@@ -62,9 +115,10 @@ export const ScrollReveal: React.FC<ScrollRevealProps> = ({
     <motion.div
       initial={{ opacity: 0, y: 12 }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 'some', margin: '120px 0px' }}
+      viewport={{ once: true, root: scrollContainerRef, amount: 'some', margin: '100px 0px' }}
+      onAnimationComplete={() => setDone(true)}
       transition={{
-        duration: (intensity === 'normal' ? 0.2 : 0.26) * speedFactor,
+        duration: (intensity === 'normal' ? 0.2 : 0.24) * speedFactor,
         ease: [0.22, 1, 0.36, 1],
         delay: Math.min(0.08, delay * 0.5) * speedFactor,
       }}
@@ -202,19 +256,25 @@ interface TactileButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 export const TactileButton: React.FC<TactileButtonProps> = ({
   sound = 'click',
   rippleColor = 'rgba(255,255,255,0.42)',
-  bounce = 0.96,
+  bounce = 0.95,
   className = '',
   onClick,
   onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+  onPointerLeave,
   children,
   disabled,
   ...rest
 }) => {
   const { intensity, isHemat, speed } = useMotionPrefs();
+  const { pressed, handlers } = useSafePress(disabled || isHemat);
   const [ripples, setRipples] = useState<Ripple[]>([]);
   const nextId = useRef(0);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    handlers.onPointerDown(e);
     if (!disabled && !isHemat) {
       const rect = e.currentTarget.getBoundingClientRect();
       const size = Math.max(rect.width, rect.height) * 1.6;
@@ -238,13 +298,29 @@ export const TactileButton: React.FC<TactileButtonProps> = ({
 
   return (
     <motion.button
-      whileTap={disabled || isHemat ? undefined : { scale: bounce }}
-      transition={getIntensityTransition(intensity, SPRING_BOUNCY, speed)}
+      {...(rest as React.ComponentProps<typeof motion.button>)}
+      animate={{ scale: pressed ? bounce : 1 }}
+      transition={getIntensityTransition(intensity, SPRING_GLASS, speed)}
       onPointerDown={handlePointerDown}
+      onPointerMove={(e) => {
+        handlers.onPointerMove(e);
+        onPointerMove?.(e);
+      }}
+      onPointerUp={(e) => {
+        handlers.onPointerUp();
+        onPointerUp?.(e);
+      }}
+      onPointerCancel={(e) => {
+        handlers.onPointerCancel();
+        onPointerCancel?.(e);
+      }}
+      onPointerLeave={(e) => {
+        handlers.onPointerLeave();
+        onPointerLeave?.(e);
+      }}
       onClick={handleClick}
       disabled={disabled}
       className={`relative overflow-hidden ${className}`}
-      {...(rest as React.ComponentProps<typeof motion.button>)}
     >
       {children}
       {!isHemat &&
@@ -283,6 +359,7 @@ export const JellySwitch: React.FC<JellySwitchProps> = ({
   accentColor = '#0047FF',
 }) => {
   const { intensity, isHemat, speed, speedFactor } = useMotionPrefs();
+  const [held, setHeld] = useState(false);
 
   return (
     <button
@@ -290,6 +367,10 @@ export const JellySwitch: React.FC<JellySwitchProps> = ({
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      onPointerDown={() => setHeld(true)}
+      onPointerUp={() => setHeld(false)}
+      onPointerCancel={() => setHeld(false)}
+      onPointerLeave={() => setHeld(false)}
       onClick={() => {
         playToggle(!checked);
         onChange(!checked);
@@ -300,19 +381,27 @@ export const JellySwitch: React.FC<JellySwitchProps> = ({
       }}
     >
       <motion.span
-        layout
         transition={
           isHemat
-            ? getIntensityTransition(intensity, SPRING_BOUNCY, speed)
+            ? getIntensityTransition(intensity, SPRING_GLASS, speed)
             : {
-                x: getIntensityTransition(intensity, SPRING_BOUNCY, speed),
-                scaleX: { duration: 0.26 * speedFactor, ease: 'easeOut' },
-                scaleY: { duration: 0.26 * speedFactor, ease: 'easeOut' },
+                x: getIntensityTransition(intensity, SPRING_GLASS, speed),
+                scaleX: { duration: 0.24 * speedFactor, ease: 'easeOut' },
+                scaleY: { duration: 0.24 * speedFactor, ease: 'easeOut' },
               }
         }
-        className="w-5 h-5 rounded-full bg-white shadow-md block"
-        animate={isHemat ? { x: checked ? 20 : 0 } : { x: checked ? 20 : 0, scaleX: [1, 1.24, 1], scaleY: [1, 0.86, 1] }}
-        key={String(checked)}
+        animate={
+          isHemat
+            ? { x: checked ? 20 : 0 }
+            : held
+              ? { x: checked ? 18 : 2, scaleX: 1.32, scaleY: 1.18 }
+              : { x: checked ? 20 : 0, scaleX: 1, scaleY: 1 }
+        }
+        className={`w-5 h-5 rounded-full block transition-[background-color,box-shadow] duration-150 ${
+          held
+            ? 'bg-white/60 ring-1 ring-white/95 shadow-[inset_0_2px_4px_rgba(255,255,255,0.95),0_4px_12px_rgba(0,0,0,0.22)]'
+            : 'bg-white shadow-md'
+        }`}
       />
     </button>
   );
@@ -486,6 +575,7 @@ export const JellySlider: React.FC<JellySliderProps> = ({
           }}
           onChange={(e) => scheduleChange(Number(e.target.value))}
           aria-label={label}
+          data-dragging={dragging ? 'true' : undefined}
           className="relative z-10 w-full h-6 jelly-range touch-pan-x"
           style={{ '--jr-accent': accentColor } as React.CSSProperties}
         />
@@ -759,7 +849,64 @@ export const EmptyStateIllustration: React.FC<{
 };
 
 /**
+ * Lightweight press button that cancels scale immediately if finger moves > 8px (prevents scroll shrink).
+ */
+export interface SafePressProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  pressScale?: number;
+  children: React.ReactNode;
+}
+
+export const SafePressButton: React.FC<SafePressProps> = ({
+  pressScale = 0.96,
+  className = '',
+  disabled = false,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+  onPointerLeave,
+  children,
+  ...rest
+}) => {
+  const { isHemat } = useMotionPrefs();
+  const { pressed, handlers } = useSafePress(disabled || isHemat);
+
+  return (
+    <motion.button
+      {...(rest as React.ComponentProps<typeof motion.button>)}
+      animate={{ scale: pressed ? pressScale : 1 }}
+      transition={isHemat ? { duration: 0.06 } : SPRING_GLASS}
+      disabled={disabled}
+      onPointerDown={(e) => {
+        handlers.onPointerDown(e);
+        onPointerDown?.(e);
+      }}
+      onPointerMove={(e) => {
+        handlers.onPointerMove(e);
+        onPointerMove?.(e);
+      }}
+      onPointerUp={(e) => {
+        handlers.onPointerUp();
+        onPointerUp?.(e);
+      }}
+      onPointerCancel={(e) => {
+        handlers.onPointerCancel();
+        onPointerCancel?.(e);
+      }}
+      onPointerLeave={(e) => {
+        handlers.onPointerLeave();
+        onPointerLeave?.(e);
+      }}
+      className={className}
+    >
+      {children}
+    </motion.button>
+  );
+};
+
+/**
  * Pull-to-refresh wrapper for mobile / touch screens with bouncing KK mascot.
+ * Pushes page content downward below header so the chip never overlaps the page/universe title.
  */
 interface PullToRefreshProps {
   onRefresh: () => void | Promise<void>;
@@ -777,59 +924,59 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
   const readyRef = useRef(false);
   const slotRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
+  const contentWrapRef = useRef<HTMLDivElement>(null);
+  const clearTimerRef = useRef<number | null>(null);
   const mascotControls = useAnimation();
 
-  const THRESHOLD = 68;
+  const THRESHOLD = 66;
 
   const applyPullStyle = useCallback((dist: number, animate = false) => {
     const slot = slotRef.current;
     const pill = pillRef.current;
+    const content = contentWrapRef.current;
+
+    if (clearTimerRef.current) {
+      window.clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = null;
+    }
+
+    const activeDist = Math.max(0, Math.min(88, dist));
+    const pushY = activeDist > 0 ? Math.min(62, activeDist * 0.72) : 0;
+
     if (slot) {
       slot.style.transition = animate ? 'opacity 180ms ease' : 'none';
-      slot.style.opacity = dist > 8 ? '1' : '0';
+      slot.style.opacity = activeDist > 6 ? '1' : '0';
     }
     if (pill) {
-      pill.style.transition = animate ? 'transform 220ms cubic-bezier(0.22,1,0.36,1)' : 'none';
-      const scale = Math.min(1, 0.72 + dist / 150);
-      const y = Math.min(52, dist * 0.56);
+      pill.style.transition = animate ? 'transform 240ms cubic-bezier(0.22,1,0.36,1)' : 'none';
+      const scale = Math.min(1, 0.78 + activeDist / 190);
+      const y = activeDist > 0 ? Math.min(14, activeDist * 0.16) : -8;
       pill.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
     }
-  }, []);
-
-  const bottomStretchRef = useRef<HTMLDivElement>(null);
-  const bottomEdgeYRef = useRef(0);
-  const bottomStartYRef = useRef<number | null>(null);
-  const bottomClearTimerRef = useRef<number | null>(null);
-
-  const applyBottomStretch = useCallback((dy: number, animate = false) => {
-    const el = bottomStretchRef.current;
-    if (!el) return;
-    if (bottomClearTimerRef.current) {
-      window.clearTimeout(bottomClearTimerRef.current);
-      bottomClearTimerRef.current = null;
-    }
-    if (dy !== 0) {
-      el.style.transition = animate ? 'transform 260ms cubic-bezier(0.22,1,0.36,1)' : 'none';
-      el.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0)`;
-    } else if (animate) {
-      el.style.transition = 'transform 260ms cubic-bezier(0.22,1,0.36,1)';
-      el.style.transform = 'translate3d(0, 0, 0)';
-      bottomClearTimerRef.current = window.setTimeout(() => {
-        if (bottomStretchRef.current && bottomEdgeYRef.current === 0) {
-          bottomStretchRef.current.style.transform = '';
-          bottomStretchRef.current.style.transition = '';
-        }
-        bottomClearTimerRef.current = null;
-      }, 280);
-    } else {
-      el.style.transition = '';
-      el.style.transform = '';
+    if (content) {
+      if (pushY > 0) {
+        content.style.transition = animate ? 'transform 240ms cubic-bezier(0.22,1,0.36,1)' : 'none';
+        content.style.transform = `translate3d(0, ${pushY.toFixed(1)}px, 0)`;
+      } else if (animate) {
+        content.style.transition = 'transform 240ms cubic-bezier(0.22,1,0.36,1)';
+        content.style.transform = 'translate3d(0, 0, 0)';
+        clearTimerRef.current = window.setTimeout(() => {
+          if (contentWrapRef.current && pullYRef.current === 0) {
+            contentWrapRef.current.style.transform = '';
+            contentWrapRef.current.style.transition = '';
+          }
+          clearTimerRef.current = null;
+        }, 250);
+      } else {
+        content.style.transform = '';
+        content.style.transition = '';
+      }
     }
   }, []);
 
   useEffect(() => {
     return () => {
-      if (bottomClearTimerRef.current) window.clearTimeout(bottomClearTimerRef.current);
+      if (clearTimerRef.current) window.clearTimeout(clearTimerRef.current);
     };
   }, []);
 
@@ -837,7 +984,6 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
     if (isHemat || refreshing || selectedCharId || e.touches.length !== 1) {
       startX.current = null;
       startY.current = null;
-      bottomStartYRef.current = null;
       return;
     }
     const target = e.target as HTMLElement | null;
@@ -848,18 +994,11 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
     ) {
       startX.current = null;
       startY.current = null;
-      bottomStartYRef.current = null;
       return;
     }
     const { scrollTop } = getScrollMetrics();
-    const atTop = scrollTop <= 4;
     startX.current = e.touches[0].clientX;
-    if (atTop) {
-      startY.current = e.touches[0].clientY;
-    } else {
-      startY.current = null;
-    }
-    bottomStartYRef.current = null;
+    startY.current = scrollTop <= 4 ? e.touches[0].clientY : null;
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -870,21 +1009,19 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
       }
       startX.current = null;
       startY.current = null;
-      bottomStartYRef.current = null;
       return;
     }
     if (startY.current !== null) {
       const dx = startX.current !== null ? Math.abs(e.touches[0].clientX - startX.current) : 0;
       const dy = e.touches[0].clientY - startY.current;
-      // Abort pull-to-refresh if horizontal swipe dominates before pull starts
-      if (pullYRef.current < 10 && dx > 8 && dx > Math.abs(dy) * 0.9) {
+      // Early direction lock: abort pull-to-refresh if horizontal swipe dominates
+      if (pullYRef.current < 10 && dx > 6 && dx > Math.abs(dy) * 0.85) {
         startX.current = null;
         startY.current = null;
-        bottomStartYRef.current = null;
         return;
       }
       if (dy > 0 && getScrollMetrics().scrollTop <= 4) {
-        const next = Math.min(92, dy * 0.48);
+        const next = Math.min(88, dy * 0.46);
         pullYRef.current = next;
         applyPullStyle(next, false);
         const isReady = next >= THRESHOLD;
@@ -892,7 +1029,7 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
           readyRef.current = isReady;
           setReadyToRelease(isReady);
         }
-      } else if (dy < 0 && pullYRef.current > 0) {
+      } else if (dy <= 0 && pullYRef.current > 0) {
         pullYRef.current = 0;
         applyPullStyle(0, false);
         if (readyRef.current) {
@@ -904,26 +1041,21 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
   };
 
   const handleTouchEnd = async () => {
-    if (bottomEdgeYRef.current !== 0) {
-      bottomEdgeYRef.current = 0;
-      applyBottomStretch(0, true);
-    }
-    bottomStartYRef.current = null;
     if (startY.current === null) return;
     const dist = pullYRef.current;
     startY.current = null;
     if (dist >= THRESHOLD && !refreshing) {
       setRefreshing(true);
-      pullYRef.current = 56;
-      applyPullStyle(56, true);
+      pullYRef.current = 58;
+      applyPullStyle(58, true);
       playRefresh();
       mascotControls.start({
-        scale: [1, 1.18, 0.94, 1.08, 1],
-        rotate: [0, -10, 10, -5, 0],
-        transition: { duration: 0.55 },
+        scale: [1, 1.15, 0.95, 1.06, 1],
+        rotate: [0, -8, 8, -4, 0],
+        transition: { duration: 0.45 },
       });
       await onRefresh();
-      await new Promise((r) => setTimeout(r, 380));
+      await new Promise((r) => setTimeout(r, 340));
       setRefreshing(false);
     }
     pullYRef.current = 0;
@@ -938,19 +1070,19 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={handleTouchEnd}
-      className="relative"
+      className="relative w-full"
     >
-      {/* Transform-only floating pull chip below sticky header (no height layout animation) */}
+      {/* Floating Liquid Glass chip positioned right below sticky 54px header as content pushes down */}
       <div
         ref={slotRef}
         aria-hidden="true"
         style={{ opacity: 0 }}
-        className="lg:hidden absolute top-1 left-0 right-0 z-20 flex items-center justify-center pointer-events-none"
+        className="lg:hidden absolute top-2 left-0 right-0 z-20 flex items-center justify-center pointer-events-none"
       >
         <motion.div animate={mascotControls}>
           <div
             ref={pillRef}
-            className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-[#1A1E28]/95 border border-[#111318]/12 dark:border-white/15 shadow-md text-xs font-extrabold text-[#0047FF] dark:text-[#7BA4FF]"
+            className="kk-glass-bar kk-bg-blur flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold text-[#0047FF] dark:text-[#7BA4FF]"
           >
             <span className="w-5 h-5 rounded-full bg-[#0047FF] text-white flex items-center justify-center font-display text-[10px] font-black shadow-sm">
               KK
@@ -960,7 +1092,9 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
           </div>
         </motion.div>
       </div>
-      <div ref={bottomStretchRef}>{children}</div>
+      <div ref={contentWrapRef} className="w-full">
+        {children}
+      </div>
     </div>
   );
 };

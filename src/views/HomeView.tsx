@@ -18,6 +18,7 @@ import { CharImage } from '../components/CharImage';
 import {
   AnimatedCounter,
   AnimatedTitle,
+  SafePressButton,
   ScrollReveal,
   useMotionPrefs,
 } from '../components/TactileUI';
@@ -409,109 +410,103 @@ export const HomeView: React.FC = () => {
             { label: 'Tier List', desc: 'Peringkat S–D', icon: Layers, onClick: () => setActiveMenu('tier') },
           ];
           return (
-            <ScrollReveal key={w.id} direction="up" delay={0.04}>
-              <section className="space-y-3">
-                <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
-                  Pintasan
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                  {shortcuts.map((sc, idx) => {
-                    const Icon = sc.icon;
-                    return (
-                      <ScrollReveal key={sc.label} direction="scale" delay={Math.min(8, idx) * 0.04}>
-                        <motion.button
-                          whileTap={isHemat ? undefined : { scale: 0.96 }}
-                          transition={SPRING_SNAP}
-                          onClick={() => {
-                            playClick();
-                            sc.onClick();
-                          }}
-                          className="w-full h-full p-4 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] text-left hover:bg-[#0047FF] hover:text-white dark:hover:bg-[#0047FF] transition-colors group"
-                        >
-                          <Icon size={18} className="mb-3 text-[#0047FF] dark:text-[#5B8CFF] group-hover:text-white" />
-                          <div className="font-display font-bold text-sm">{sc.label}</div>
-                          <div className="text-xs opacity-65 mt-0.5">{sc.desc}</div>
-                        </motion.button>
-                      </ScrollReveal>
-                    );
-                  })}
-                </div>
-              </section>
-            </ScrollReveal>
+            <section key={w.id} className="space-y-3">
+              <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
+                Pintasan
+              </h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                {shortcuts.map((sc, idx) => {
+                  const Icon = sc.icon;
+                  return (
+                    <ScrollReveal key={sc.label} direction="up" delay={Math.min(8, idx) * 0.04}>
+                      <SafePressButton
+                        pressScale={0.97}
+                        onClick={() => {
+                          playClick();
+                          sc.onClick();
+                        }}
+                        className="w-full h-full p-4 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] text-left hover:bg-[#0047FF] hover:text-white dark:hover:bg-[#0047FF] transition-colors group"
+                      >
+                        <Icon size={18} className="mb-3 text-[#0047FF] dark:text-[#5B8CFF] group-hover:text-white" />
+                        <div className="font-display font-bold text-sm">{sc.label}</div>
+                        <div className="text-xs opacity-65 mt-0.5">{sc.desc}</div>
+                      </SafePressButton>
+                    </ScrollReveal>
+                  );
+                })}
+              </div>
+            </section>
           );
         }
 
         if (w.id === 'terbaru') {
           return (
-            <ScrollReveal key={w.id} direction="up" delay={0.05}>
-              <section className="space-y-4">
-                <div className="flex items-baseline justify-between">
-                  <h2 className="font-display font-bold text-2xl text-[#111318] dark:text-white">
-                    Terbaru ditemukan
-                  </h2>
-                  <button
-                    onClick={() => {
-                      setSelectedFandomId('all');
-                      setActiveMenu('koleksi');
-                    }}
-                    className="text-sm font-bold text-[#0047FF] dark:text-[#5B8CFF] hover:underline"
-                  >
-                    Lihat semua
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-                  {newest.map((c, idx) => {
-                    const fm = fandoms.find((f) => f.id === c.fandomId);
-                    return (
-                      <ScrollReveal key={c.id} direction="scale" delay={Math.min(8, idx) * 0.04}>
-                        <motion.button
-                          whileTap={isHemat ? undefined : { scale: 0.96 }}
-                          transition={SPRING_SNAP}
-                          {...bindQuickPreview(c.id)}
-                          onClick={(e) => {
-                            if (consumeQuickPreview()) return;
-                            openCharacter(c.id, e.currentTarget.getBoundingClientRect());
-                          }}
-                          className="w-full group text-left space-y-2.5 select-none"
+            <section key={w.id} className="space-y-4">
+              <div className="flex items-baseline justify-between">
+                <h2 className="font-display font-bold text-2xl text-[#111318] dark:text-white">
+                  Terbaru ditemukan
+                </h2>
+                <button
+                  onClick={() => {
+                    setSelectedFandomId('all');
+                    setActiveMenu('koleksi');
+                  }}
+                  className="text-sm font-bold text-[#0047FF] dark:text-[#5B8CFF] hover:underline"
+                >
+                  Lihat semua
+                </button>
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+                {newest.map((c, idx) => {
+                  const fm = fandoms.find((f) => f.id === c.fandomId);
+                  return (
+                    <ScrollReveal key={c.id} direction="up" delay={Math.min(8, idx) * 0.04}>
+                      <SafePressButton
+                        pressScale={0.97}
+                        {...bindQuickPreview(c.id)}
+                        onClick={(e) => {
+                          if (consumeQuickPreview()) return;
+                          openCharacter(c.id, e.currentTarget.getBoundingClientRect());
+                        }}
+                        className="w-full group text-left space-y-2.5 select-none block"
+                      >
+                        <div
+                          className="aspect-[3/4] w-full rounded-lg flex items-end justify-center pt-4 overflow-hidden"
+                          style={{ backgroundColor: c.themeColor }}
                         >
-                          <div
-                            className="aspect-[3/4] w-full rounded-lg flex items-end justify-center pt-4 overflow-hidden"
-                            style={{ backgroundColor: c.themeColor }}
-                          >
-                            <CharImage
-                              src={c.fullBodyUrl || c.avatarUrl}
-                              alt={c.name}
-                              accent={c.themeColor}
-                              fit="contain"
-                              position="object-bottom"
-                              transparentBg
-                              lazy
-                              maxDim={420}
-                              className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
-                            />
+                          <CharImage
+                            src={c.fullBodyUrl || c.avatarUrl}
+                            alt={c.name}
+                            accent={c.themeColor}
+                            fit="contain"
+                            position="object-bottom"
+                            transparentBg
+                            lazy
+                            maxDim={420}
+                            className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                        </div>
+                        <div>
+                          <div className="font-display font-bold text-base text-[#111318] dark:text-white truncate">
+                            {c.name}
                           </div>
-                          <div>
-                            <div className="font-display font-bold text-base text-[#111318] dark:text-white truncate">
-                              {c.name}
-                            </div>
-                            <div className="text-xs text-[#111318]/55 dark:text-white/55 truncate tabular-nums">
-                              {fm?.name || 'Karakter Orisinal'}
-                              {c.heightCm ? `  ${c.heightCm} cm` : ''}
-                            </div>
+                          <div className="text-xs text-[#111318]/55 dark:text-white/55 truncate tabular-nums">
+                            {fm?.name || 'Karakter Orisinal'}
+                            {c.heightCm ? `  ${c.heightCm} cm` : ''}
                           </div>
-                        </motion.button>
-                      </ScrollReveal>
-                    );
-                  })}
-                </div>
-              </section>
-            </ScrollReveal>
+                        </div>
+                      </SafePressButton>
+                    </ScrollReveal>
+                  );
+                })}
+              </div>
+            </section>
           );
         }
 
         if (w.id === 'buruan') {
           return (
-            <ScrollReveal key={w.id} direction="left" delay={0.04}>
+            <ScrollReveal key={w.id} direction="up" delay={0.04}>
               <section className="pt-6 border-t border-[#111318]/10 dark:border-white/10 space-y-3">
                 <div className="flex items-baseline justify-between">
                   <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">

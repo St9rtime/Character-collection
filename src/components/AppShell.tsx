@@ -1,7 +1,45 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion, useScroll, useSpring, type PanInfo } from 'motion/react';
+import {
+  AnimatePresence,
+  LayoutGroup,
+  motion,
+  useMotionValue,
+  useScroll,
+  useSpring,
+  useTransform,
+  type PanInfo,
+} from 'motion/react';
 import {
   ArrowUp,
+  Moon,
+  Search,
+  Sun,
+  X,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { MENU_META, type MenuId } from '../types';
+import { AmbientBackground } from './AmbientBackground';
+import { FpsOverlay } from './FpsOverlay';
+import { Glass } from './Glass';
+import { MobileLiquidDock, type TambahSubAction } from './MobileLiquidDock';
+import { Portal, useBodyScrollLock } from './Portal';
+import {
+  AnimatedCheckIcon,
+  PullToRefresh,
+  SafePressButton,
+  TactileButton,
+  useMotionPrefs,
+} from './TactileUI';
+import { SPRING_GLASS, scaleTransition } from '../lib/motionPresets';
+import {
+  playNav,
+  playSheetClose,
+  playSheetOpen,
+  playToggle,
+} from '../lib/sound';
+import { SCROLL_CONTAINER_ID, registerScrollContainer } from '../lib/scrollContainer';
+
+import {
   Award,
   BarChart3,
   Clock,
@@ -13,36 +51,11 @@ import {
   Home,
   Images,
   Layers,
-  Menu,
-  Moon,
   Network,
   Plus,
   Ruler,
-  Search,
   Settings,
-  Sun,
-  X,
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
-import { MENU_META, type MenuId } from '../types';
-import { AmbientBackground } from './AmbientBackground';
-import { FpsOverlay } from './FpsOverlay';
-import { Portal, useBodyScrollLock } from './Portal';
-import {
-  AnimatedCheckIcon,
-  LiquidGlassSurface,
-  PullToRefresh,
-  TactileButton,
-  useMotionPrefs,
-} from './TactileUI';
-import { SPRING_BOUNCY, getIntensityTransition, scaleTransition } from '../lib/motionPresets';
-import {
-  playNav,
-  playSheetClose,
-  playSheetOpen,
-  playToggle,
-} from '../lib/sound';
-import { SCROLL_CONTAINER_ID, registerScrollContainer } from '../lib/scrollContainer';
 
 export const MENU_ICONS: Record<MenuId, React.ComponentType<{ size?: number; className?: string }>> = {
   beranda: Home,
@@ -67,9 +80,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     activeMenu,
     setActiveMenu,
     selectedFandomId,
+    setSelectedFandomId,
     selectedCharId,
+    startEditCharacter,
     settings,
-    updateSettings,
+    toggleThemeWithWave,
     setSearchOpen,
     toasts,
     dismissToast,
@@ -87,6 +102,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const anchorScrollRef = useRef(0);
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const { isHemat, speed, speedFactor } = useMotionPrefs();
+
+  // Stage 4.11: Drag-reactive bottom sheet corner radius & backdrop opacity
+  const sheetDragY = useMotionValue(0);
+  const sheetCornerRadius = useTransform(sheetDragY, [0, 220], [26, 40]);
+  const backdropFadeOpacity = useTransform(sheetDragY, [0, 260], [1, 0.28]);
 
   const setMainScrollEl = React.useCallback((el: HTMLElement | null) => {
     mainScrollRef.current = el;
@@ -107,7 +127,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       const y = mainScrollRef.current ? mainScrollRef.current.scrollTop : 0;
       anchorScrollRef.current = Math.max(0, y);
       setBarsHidden(false);
-      setHeaderCompact(y > 36);
+      setHeaderCompact(y > 8);
       setShowBackToTop(y > 420);
     };
     sync();
@@ -120,8 +140,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   useEffect(() => {
     if (drawerOpen || selectedCharId) {
       setBarsHidden(false);
+      if (drawerOpen) sheetDragY.set(0);
     }
-  }, [drawerOpen, selectedCharId]);
+  }, [drawerOpen, selectedCharId, sheetDragY]);
 
   useEffect(() => {
     const el = mainScrollRef.current;
@@ -135,7 +156,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         const y = Math.max(0, el.scrollTop);
         const delta = y - anchorScrollRef.current;
 
-        setHeaderCompact(y > 36);
+        // Shift specular reflection cleanly with scroll via CSS custom properties (no React re-render per px)
+        if (!isHemat) {
+          const specX = 24 + ((Math.sin(y * 0.006) + 1) * 0.5) * 48;
+          const specY = 10 + ((Math.cos(y * 0.004) + 1) * 0.5) * 28;
+          document.documentElement.style.setProperty('--kk-scroll-spec-x', `${specX.toFixed(1)}%`);
+          document.documentElement.style.setProperty('--kk-scroll-spec-y', `${specY.toFixed(1)}%`);
+        }
+
+        setHeaderCompact(y > 8);
         setShowBackToTop(y > 420);
 
         if (y <= 54 || drawerOpen || selectedCharId) {
@@ -153,7 +182,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
-  }, [drawerOpen, selectedCharId]);
+  }, [drawerOpen, selectedCharId, isHemat]);
 
   const triggerSearch = () => {
     setSearchSpinKey((k) => k + 1);
@@ -170,9 +199,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches);
 
-  const toggleDark = () => {
+  const handleToggleDark = (e: React.MouseEvent<HTMLButtonElement>) => {
     playToggle(!isDark);
-    updateSettings({ themeMode: isDark ? 'light' : 'dark' });
+    const rect = e.currentTarget.getBoundingClientRect();
+    toggleThemeWithWave({
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    });
   };
 
   const navigate = (menu: MenuId) => {
@@ -180,6 +213,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       playNav();
     }
     setActiveMenu(menu);
+  };
+
+  const handleTambahSubAction = (action: TambahSubAction) => {
+    playNav();
+    if (action === 'karakter') {
+      startEditCharacter(null);
+      return;
+    }
+    if (action === 'universe') {
+      if (activeMenu !== 'koleksi') setActiveMenu('koleksi');
+      setSelectedFandomId(null);
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('kk-open-new-fandom'));
+      }, 90);
+      return;
+    }
+    if (action === 'folder') {
+      if (activeMenu !== 'folder') setActiveMenu('folder');
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('kk-open-new-folder'));
+      }, 90);
+      return;
+    }
+    if (action === 'buruan') {
+      if (activeMenu !== 'buruan') setActiveMenu('buruan');
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('kk-open-new-hunt'));
+      }, 90);
+    }
   };
 
   const openDrawer = () => {
@@ -198,7 +260,6 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     playNav();
     pendingMenuRef.current = menu;
     setDrawerOpen(false);
-    // Wait until drawer exit animation completes before switching view so there is no flicker
     if (isHemat) {
       setActiveMenu(menu);
       pendingMenuRef.current = null;
@@ -214,8 +275,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   };
 
   const handleDrawerDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    if (info.offset.y > 90 || info.velocity.y > 420) {
+    if (info.offset.y > 85 || info.velocity.y > 400) {
       closeDrawer();
+    } else {
+      sheetDragY.set(0);
     }
   };
 
@@ -229,28 +292,16 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   };
 
   const activeMeta = MENU_META[activeMenu];
-  const mobileTabs: MenuId[] = ['beranda', 'koleksi', 'tambah', 'tinggi'];
-  const mobileTabIndex = mobileTabs.indexOf(activeMenu);
-  const activeSlotIndex = mobileTabIndex >= 0 ? mobileTabIndex : 4; // 4 = Menu button
-  const prevSlotRef = useRef(activeSlotIndex);
-  const [dropKey, setDropKey] = useState(0);
-
-  React.useEffect(() => {
-    if (prevSlotRef.current !== activeSlotIndex) {
-      prevSlotRef.current = activeSlotIndex;
-      setDropKey((k) => k + 1);
-    }
-  }, [activeSlotIndex]);
 
   const barTransition = isHemat
     ? { duration: 0.06 }
     : barsHidden
-      ? { duration: 0.24 * speedFactor, ease: [0.22, 1, 0.36, 1] as const }
-      : scaleTransition({ type: 'spring' as const, stiffness: 340, damping: 30, mass: 0.8 }, speed);
+      ? { duration: 0.22 * speedFactor, ease: [0.22, 1, 0.36, 1] as const }
+      : scaleTransition(SPRING_GLASS, speed);
 
   const desktopNavTransition = isHemat
     ? { duration: 0.08 }
-    : { duration: 0.24 * speedFactor, ease: [0.22, 1, 0.36, 1] as const };
+    : SPRING_GLASS;
 
   return (
     <div className="h-full w-full overflow-hidden flex bg-[#F7F9FC] dark:bg-[#101218] text-[#111318] dark:text-[#F3F5F8] relative">
@@ -266,7 +317,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Moving colorful ambient backdrop behind liquid glass */}
       <AmbientBackground />
 
-      {/* Optional mini FPS counter overlay (toggled in Pengaturan → Performa) */}
+      {/* Optional mini FPS counter overlay */}
       <FpsOverlay />
 
       {/* Desktop Floating Liquid Glass Sidebar */}
@@ -274,11 +325,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         className="hidden lg:block h-full p-3.5 shrink-0 z-20"
         style={!isHemat ? ({ viewTransitionName: 'kk-sidebar' } as React.CSSProperties) : undefined}
       >
-        <LiquidGlassSurface
-          refract={!isHemat}
+        <Glass
+          variant="bar"
           glare={!isHemat}
           moving={drawerOpen}
-          className="h-full w-60 rounded-2xl liquid-glass-sheen kk-bg-blur flex flex-col px-3.5 py-5"
+          className="h-full w-60 rounded-2xl kk-bg-blur flex flex-col px-3.5 py-5"
         >
           <TactileButton
             sound="nav"
@@ -294,11 +345,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </span>
           </TactileButton>
 
-          {/* Quick Search — sheen-only glass (zero blur) */}
           <TactileButton
             rippleColor="rgba(0, 71, 255, 0.16)"
             onClick={triggerSearch}
-            className="mb-4 flex items-center gap-2.5 px-3 py-2.5 rounded-xl glass-btn text-[#111318]/70 dark:text-white/75 text-sm transition-colors"
+            className="mb-4 flex items-center gap-2.5 px-3 py-2.5 rounded-xl glass-btn text-[#111318]/80 dark:text-white/80 text-sm transition-colors"
           >
             <span key={searchSpinKey} className={!isHemat && searchSpinKey > 0 ? 'icon-search-spin inline-flex' : 'inline-flex'}>
               <Search size={15} />
@@ -334,7 +384,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <motion.span
                       animate={
                         isActive && !isHemat
-                          ? { scale: [1, 1.24, 0.96, 1], y: [0, -2, 0] }
+                          ? { scale: [1, 1.2, 0.96, 1], y: [0, -1.5, 0] }
                           : { scale: 1, y: 0 }
                       }
                       transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
@@ -362,7 +412,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <TactileButton
               sound="none"
               rippleColor={isDark ? 'rgba(255,255,255,0.22)' : 'rgba(0,71,255,0.16)'}
-              onClick={toggleDark}
+              onClick={handleToggleDark}
               className="w-full min-h-[40px] flex items-center justify-center gap-2 rounded-xl glass-btn text-[#111318] dark:text-white text-xs font-bold transition-colors"
               aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
             >
@@ -381,12 +431,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span>{isDark ? 'Mode Terang' : 'Mode Gelap'}</span>
             </TactileButton>
           </div>
-        </LiquidGlassSurface>
+        </Glass>
       </div>
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden relative z-10">
-        {/* Solid Mobile Fixed Header — slides offscreen + fades on scroll down (transform only, constant height) */}
+      <div className="flex-1 flex flex-col w-full min-w-0 min-h-0 h-full overflow-hidden relative z-10">
+        {/* Stage 4.4: Mobile header condenses smoothly from transparent -> Liquid Glass bar when scrolling */}
         {!selectedCharId && (
           <motion.header
             initial={false}
@@ -397,64 +447,65 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             }`}
             style={!isHemat ? ({ viewTransitionName: 'kk-header' } as React.CSSProperties) : undefined}
           >
-          <div
-            className={`h-[54px] px-4 flex items-center justify-between bg-white dark:bg-[#14161B] border-b transition-shadow duration-200 ${
-              headerCompact
-                ? 'border-[#111318]/14 dark:border-white/16 shadow-lg'
-                : 'border-[#111318]/10 dark:border-white/12 shadow-[0_2px_10px_rgba(17,19,24,0.06)]'
-            }`}
-          >
-            <TactileButton
-              sound="nav"
-              rippleColor="rgba(0, 71, 255, 0.14)"
-              onClick={() => navigate('beranda')}
-              className="flex items-center gap-2 min-w-0 py-1 rounded-lg"
+            <div
+              data-moving={drawerOpen ? 'true' : undefined}
+              className={`h-[54px] px-4 flex items-center justify-between transition-all duration-200 ${
+                headerCompact && !drawerOpen
+                  ? 'kk-glass-bar kk-bg-blur'
+                  : 'bg-transparent border-b border-transparent'
+              }`}
             >
-              <span className="font-display font-extrabold text-[18px] tracking-tight text-[#111318] dark:text-white truncate">
-                {activeMenu === 'beranda' ? 'Koleksi Karakter' : activeMeta.label}
-              </span>
-            </TactileButton>
-            <div className="flex items-center gap-1.5 shrink-0">
               <TactileButton
-                rippleColor="rgba(0, 71, 255, 0.16)"
-                onClick={triggerSearch}
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl glass-btn text-[#111318]/85 dark:text-white/85"
-                aria-label="Cari"
+                sound="nav"
+                rippleColor="rgba(0, 71, 255, 0.14)"
+                onClick={() => navigate('beranda')}
+                className="flex items-center gap-2 min-w-0 py-1 px-1 rounded-lg"
               >
-                <span key={searchSpinKey} className={!isHemat && searchSpinKey > 0 ? 'icon-search-spin inline-flex' : 'inline-flex'}>
-                  <Search size={18} />
+                <span className="font-display font-extrabold text-[18px] tracking-tight text-[#111318] dark:text-white truncate">
+                  {activeMenu === 'beranda' ? 'Koleksi Karakter' : activeMeta.label}
                 </span>
               </TactileButton>
-              <TactileButton
-                sound="none"
-                rippleColor="rgba(0, 71, 255, 0.16)"
-                onClick={toggleDark}
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl glass-btn text-[#111318]/85 dark:text-white/85"
-                aria-label="Ganti tema"
-              >
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.span
-                    key={isDark ? 'm-sun' : 'm-moon'}
-                    initial={isHemat ? false : { rotate: -90, scale: 0.55, opacity: 0 }}
-                    animate={{ rotate: 0, scale: 1, opacity: 1 }}
-                    exit={isHemat ? { opacity: 0 } : { rotate: 90, scale: 0.55, opacity: 0 }}
-                    transition={{ duration: isHemat ? 0.08 : 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="inline-flex items-center"
-                  >
-                    {isDark ? <Sun size={18} /> : <Moon size={18} />}
-                  </motion.span>
-                </AnimatePresence>
-              </TactileButton>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <TactileButton
+                  rippleColor="rgba(0, 71, 255, 0.16)"
+                  onClick={triggerSearch}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl glass-btn text-[#111318]/85 dark:text-white/85"
+                  aria-label="Cari"
+                >
+                  <span key={searchSpinKey} className={!isHemat && searchSpinKey > 0 ? 'icon-search-spin inline-flex' : 'inline-flex'}>
+                    <Search size={18} />
+                  </span>
+                </TactileButton>
+                <TactileButton
+                  sound="none"
+                  rippleColor="rgba(0, 71, 255, 0.16)"
+                  onClick={handleToggleDark}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl glass-btn text-[#111318]/85 dark:text-white/85"
+                  aria-label="Ganti tema"
+                >
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={isDark ? 'm-sun' : 'm-moon'}
+                      initial={isHemat ? false : { rotate: -90, scale: 0.55, opacity: 0 }}
+                      animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                      exit={isHemat ? { opacity: 0 } : { rotate: 90, scale: 0.55, opacity: 0 }}
+                      transition={{ duration: isHemat ? 0.08 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="inline-flex items-center"
+                    >
+                      {isDark ? <Sun size={18} /> : <Moon size={18} />}
+                    </motion.span>
+                  </AnimatePresence>
+                </TactileButton>
               </div>
             </div>
           </motion.header>
         )}
 
-        {/* Single dedicated scroll container so mobile browser chrome stays stationary */}
+        {/* Single dedicated scroll container (width 100%, overflow-x: hidden, touch-pan-y, zero transform) */}
         <main
           id={SCROLL_CONTAINER_ID}
           ref={setMainScrollEl}
-          className="relative z-10 isolate flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y soft-scroll pt-[54px] lg:pt-0 pb-[calc(9.75rem+env(safe-area-inset-bottom))] lg:pb-12"
+          className="relative z-10 isolate flex-1 w-full max-w-full min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-none touch-pan-y soft-scroll pt-[54px] lg:pt-0 pb-[calc(9.75rem+env(safe-area-inset-bottom))] lg:pb-12"
         >
           <PullToRefresh onRefresh={handlePullRefresh}>
             <div className="w-full max-w-[1260px] mx-auto px-4 sm:px-6 lg:px-10 pt-5 pb-4 lg:py-8">
@@ -464,104 +515,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </main>
       </div>
 
-      {/* Mobile Floating Liquid Glass Bottom Dock — slides offscreen + fades on scroll down (240ms), gentle spring return on scroll up (320ms) */}
+      {/* Stage 2: iOS 26 Hold-and-Scrub Mobile Liquid Glass Bottom Dock */}
       {!selectedCharId && (
-        <motion.div
-          initial={false}
-          animate={{ y: barsHidden ? 112 : 0, opacity: barsHidden ? 0 : 1 }}
-          transition={barTransition}
+        <MobileLiquidDock
+          activeMenu={activeMenu}
+          visibleMenus={visibleMenus}
+          barsHidden={barsHidden}
+          drawerOpen={drawerOpen}
+          isHemat={isHemat}
+          dockMoving={dockMoving}
+          barTransition={barTransition}
           onAnimationStart={() => setDockMoving(true)}
           onAnimationComplete={() => setDockMoving(false)}
-          className="lg:hidden fixed bottom-2.5 left-3 right-3 z-40 pb-safe pointer-events-none"
-          style={!isHemat ? ({ viewTransitionName: 'kk-nav' } as React.CSSProperties) : undefined}
-        >
-          <LiquidGlassSurface
-            variant="bar"
-            refract={false}
-            glare={!isHemat}
-            moving={dockMoving || drawerOpen}
-            className={`${barsHidden ? 'pointer-events-none' : 'pointer-events-auto'} h-[62px] p-1.5 rounded-[24px] liquid-glass-sheen kk-bg-blur overflow-hidden`}
-          >
-            {/* Deterministic sliding droplet indicator — stretches horizontally like a water drop */}
-            <div className="relative w-full h-full grid grid-cols-5 items-center">
-              <motion.div
-                aria-hidden="true"
-                initial={false}
-                animate={{ x: `${activeSlotIndex * 100}%` }}
-                transition={
-                  isHemat
-                    ? { duration: 0.08 }
-                    : { duration: 0.25, ease: [0.22, 1, 0.36, 1] }
-                }
-                className="pointer-events-none absolute top-0 bottom-0 left-0 w-1/5 flex items-center justify-center"
-              >
-                <motion.span
-                  key={dropKey}
-                  initial={isHemat ? false : { scaleX: 1.32, scaleY: 0.84 }}
-                  animate={{ scaleX: 1, scaleY: 1 }}
-                  transition={
-                    isHemat
-                      ? { duration: 0.06 }
-                      : { type: 'spring', stiffness: 420, damping: 20, mass: 0.7 }
-                  }
-                  className="w-full h-full rounded-[18px] bg-[#0047FF]/14 dark:bg-[#5B8CFF]/24 border border-[#0047FF]/28 dark:border-[#5B8CFF]/38 liquid-drop-pill"
-                />
-              </motion.div>
-              {mobileTabs.map((id) => {
-                const Icon = MENU_ICONS[id];
-                const meta = MENU_META[id];
-                const isActive = activeMenu === id;
-                return (
-                  <button
-                    key={id}
-                    onClick={() => navigate(id)}
-                    className={`relative z-10 flex flex-col items-center justify-center h-full rounded-[18px] transition-colors select-none ${
-                      isActive
-                        ? 'text-[#0047FF] dark:text-[#7BA4FF]'
-                        : 'text-[#111318]/60 dark:text-white/60'
-                    }`}
-                  >
-                    <motion.span
-                      animate={
-                        isActive && !isHemat
-                          ? { scale: [1, 1.26, 0.94, 1], y: [0, -3, 0] }
-                          : { scale: 1, y: 0 }
-                      }
-                      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                      className="inline-flex"
-                    >
-                      <Icon size={20} />
-                    </motion.span>
-                    <span
-                      className={`text-[10px] mt-0.5 leading-none truncate max-w-full px-1 ${
-                        isActive ? 'font-extrabold' : 'font-semibold'
-                      }`}
-                    >
-                      {meta.shortLabel}
-                    </span>
-                  </button>
-                );
-              })}
-
-              <button
-                onClick={openDrawer}
-                className={`relative z-10 flex flex-col items-center justify-center h-full rounded-[18px] transition-colors select-none ${
-                  activeSlotIndex === 4
-                    ? 'text-[#0047FF] dark:text-[#7BA4FF]'
-                    : 'text-[#111318]/60 dark:text-white/60'
-                }`}
-              >
-                <Menu size={20} />
-                <span className={`text-[10px] mt-0.5 leading-none ${activeSlotIndex === 4 ? 'font-extrabold' : 'font-semibold'}`}>
-                  Menu
-                </span>
-              </button>
-            </div>
-          </LiquidGlassSurface>
-        </motion.div>
+          onNavigate={navigate}
+          onOpenMenu={openDrawer}
+          onSelectTambahSubAction={handleTambahSubAction}
+        />
       )}
 
-      {/* Mobile "Indeks Menu" Sheet — backdrop & opaque panel separated so panel never goes transparent (sheet layer z-[60]/z-[61]) */}
+      {/* Stage 4.2, 4.3 & 4.11: Mobile "Indeks Menu" blooming from Menu button with 25ms staggered tiles & drag-reactive radius */}
       <Portal>
         <AnimatePresence onExitComplete={handleDrawerExitComplete}>
           {drawerOpen && (
@@ -571,33 +543,35 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18 }}
-              className="lg:hidden fixed inset-0 z-[60] bg-black/68"
+              style={{ opacity: backdropFadeOpacity }}
+              className="lg:hidden fixed inset-0 z-[60] bg-black/55"
               onClick={closeDrawer}
             />
           )}
           {drawerOpen && (
             <div
               key="menu-drawer-wrap"
-              className="lg:hidden fixed inset-0 z-[61] flex items-end pointer-events-none"
+              className="lg:hidden fixed inset-0 z-[61] flex items-end justify-center px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pointer-events-none"
             >
               <motion.div
-                initial={isHemat ? { opacity: 0 } : { y: '100%' }}
-                animate={{ y: 0, opacity: 1 }}
-                exit={isHemat ? { opacity: 0 } : { y: '100%' }}
-                transition={
-                  isHemat
-                    ? { duration: 0.1 }
-                    : { duration: 0.26 * speedFactor, ease: [0.22, 1, 0.36, 1] }
-                }
+                initial={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.42, y: 36 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.44, y: 32 }}
+                transition={isHemat ? { duration: 0.1 } : SPRING_GLASS}
                 drag={isHemat ? false : 'y'}
-                dragConstraints={{ top: 0, bottom: 0 }}
-                dragElastic={{ top: 0.04, bottom: 0.5 }}
+                dragConstraints={{ top: 0, bottom: 260 }}
+                dragElastic={{ top: 0.04, bottom: 0.45 }}
                 onDragEnd={handleDrawerDragEnd}
-                className="pointer-events-auto w-full max-h-[84svh] rounded-t-3xl bg-white dark:bg-[#181B23] border-t border-[#111318]/12 dark:border-white/14 shadow-[0_-18px_50px_rgba(0,0,0,0.32)] flex flex-col pb-safe overflow-hidden overscroll-contain"
+                style={{
+                  transformOrigin: '88% 100%',
+                  y: sheetDragY,
+                  borderRadius: isHemat ? 26 : sheetCornerRadius,
+                }}
+                className="pointer-events-auto w-full max-w-lg max-h-[82svh] kk-glass-heavy kk-bg-blur flex flex-col overflow-hidden overscroll-contain"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="w-11 h-1.5 rounded-full bg-[#111318]/25 dark:bg-white/30 mx-auto mt-3 mb-1.5 cursor-grab active:cursor-grabbing shrink-0" />
-                <div className="flex items-center justify-between px-5 py-2.5 border-b border-[#111318]/10 dark:border-white/10 shrink-0 bg-white dark:bg-[#181B23]">
+                <div className="flex items-center justify-between px-5 py-2.5 border-b border-[#111318]/10 dark:border-white/10 shrink-0">
                   <h2 className="font-display font-bold text-lg text-[#111318] dark:text-white">
                     Indeks Menu
                   </h2>
@@ -605,35 +579,44 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     sound="none"
                     rippleColor="rgba(17,19,24,0.12)"
                     onClick={closeDrawer}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318]/75 dark:text-white/75"
+                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl glass-btn text-[#111318]/80 dark:text-white/80"
                     aria-label="Tutup menu"
                   >
                     <X size={20} />
                   </TactileButton>
                 </div>
-                {/* Solid menu tiles — zero bleed-through, zero colliding text */}
-                <div className="p-3.5 overflow-y-auto overscroll-contain grid grid-cols-2 gap-2 bg-white dark:bg-[#181B23]">
-                  {visibleMenus.map((pref) => {
+                <div className="p-3.5 overflow-y-auto overscroll-contain grid grid-cols-2 gap-2">
+                  {visibleMenus.map((pref, idx) => {
                     const Icon = MENU_ICONS[pref.id];
                     const meta = MENU_META[pref.id];
                     const isActive = activeMenu === pref.id;
                     return (
-                      <button
+                      <motion.div
                         key={pref.id}
-                        type="button"
-                        onClick={() => selectMenuFromDrawer(pref.id)}
-                        className={`flex items-center gap-2.5 px-3 py-3 rounded-xl min-h-[48px] min-w-0 text-left transition-colors active:scale-[0.97] ${
-                          isActive
-                            ? 'bg-[#0047FF] text-white font-bold liquid-drop-pill'
-                            : 'bg-[#EEF1F5] dark:bg-[#1E2129] border border-[#111318]/8 dark:border-white/10 text-[#111318] dark:text-white font-semibold'
-                        }`}
+                        initial={isHemat ? false : { opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={
+                          isHemat
+                            ? { duration: 0.06 }
+                            : { duration: 0.2, ease: [0.22, 1, 0.36, 1], delay: Math.min(0.32, idx * 0.025) }
+                        }
                       >
-                        <Icon
-                          size={17}
-                          className={`shrink-0 ${isActive ? 'text-white' : 'text-[#0047FF] dark:text-[#7BA4FF]'}`}
-                        />
-                        <span className="text-sm leading-tight truncate flex-1 min-w-0">{meta.label}</span>
-                      </button>
+                        <SafePressButton
+                          type="button"
+                          onClick={() => selectMenuFromDrawer(pref.id)}
+                          className={`w-full flex items-center gap-2.5 px-3 py-3 rounded-xl min-h-[48px] min-w-0 text-left transition-colors ${
+                            isActive
+                              ? 'bg-[#0047FF] text-white font-bold liquid-drop-pill'
+                              : 'bg-[#111318]/[0.05] dark:bg-white/[0.08] border border-[#111318]/10 dark:border-white/12 text-[#111318] dark:text-white font-semibold'
+                          }`}
+                        >
+                          <Icon
+                            size={17}
+                            className={`shrink-0 ${isActive ? 'text-white' : 'text-[#0047FF] dark:text-[#7BA4FF]'}`}
+                          />
+                          <span className="text-sm leading-tight truncate flex-1 min-w-0">{meta.label}</span>
+                        </SafePressButton>
+                      </motion.div>
                     );
                   })}
                 </div>
@@ -643,82 +626,91 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </AnimatePresence>
       </Portal>
 
-      {/* Smooth Back to Top floating button (E2 #32) */}
+      {/* Smooth Back to Top floating Liquid Glass button */}
       <AnimatePresence>
         {showBackToTop && !selectedCharId && !drawerOpen && (
           <motion.button
             initial={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={isHemat ? { opacity: 0 } : { opacity: 0, scale: 0.72, y: 12 }}
-            whileTap={isHemat ? undefined : { scale: 0.96 }}
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            whileTap={isHemat ? undefined : { scale: 0.95 }}
+            transition={isHemat ? { duration: 0.08 } : SPRING_GLASS}
             onClick={() => {
               playNav();
               mainScrollRef.current?.scrollTo({ top: 0, behavior: isHemat ? 'auto' : 'smooth' });
             }}
             aria-label="Kembali ke atas"
             title="Kembali ke atas"
-            className="fixed bottom-24 right-4 lg:bottom-7 lg:right-7 z-[38] w-11 h-11 rounded-full liquid-glass-heavy liquid-glass-sheen kk-bg-blur flex items-center justify-center text-[#0047FF] dark:text-[#7BA4FF] shadow-xl border border-[#111318]/10 dark:border-white/15"
+            className="fixed bottom-24 right-4 lg:bottom-7 lg:right-7 z-[38] w-11 h-11 rounded-full kk-glass-control flex items-center justify-center text-[#0047FF] dark:text-[#7BA4FF]"
           >
             <ArrowUp size={18} />
           </motion.button>
         )}
       </AnimatePresence>
 
-      {/* Spring Toasts with Undo — above everything (toast layer z-[100]) */}
+      {/* Stage 4.9: Droplet Top-Drop Toasts with 3s auto-dismiss */}
       <Portal>
-        <div className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[92vw] max-w-md pointer-events-none">
-        <AnimatePresence>
-          {toasts.map((t) => (
-            <motion.div
-              key={t.id}
-              layout
-              initial={isHemat ? { opacity: 0 } : { opacity: 0, y: 24, scale: 0.94 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={isHemat ? { opacity: 0 } : { opacity: 0, y: 14, scale: 0.94 }}
-              transition={{ duration: 0.22 * speedFactor, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto relative overflow-hidden flex items-center justify-between gap-2.5 px-4 py-3 rounded-2xl bg-[#111318]/95 dark:bg-white/95 text-white dark:text-[#111318] border border-white/15 dark:border-[#111318]/10 shadow-2xl text-sm font-semibold"
-            >
-              {t.kind === 'success' && (
-                <span className="w-5 h-5 rounded-full bg-[#2BB673] text-white flex items-center justify-center shrink-0">
-                  <AnimatedCheckIcon size={12} />
-                </span>
-              )}
-              <span className="flex-1">{t.text}</span>
-              {t.onUndo && (
-                <TactileButton
-                  sound="pop"
-                  onClick={() => {
-                    t.onUndo?.();
-                    dismissToast(t.id);
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-[#FF6B1A] text-white text-xs font-extrabold whitespace-nowrap"
-                >
-                  {t.undoLabel || 'Urungkan'}
-                </TactileButton>
-              )}
-              <button
-                onClick={() => dismissToast(t.id)}
-                className="opacity-70 hover:opacity-100 p-1"
-                aria-label="Tutup notifikasi"
+        <div className="fixed top-16 lg:top-5 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 w-[92vw] max-w-md pointer-events-none">
+          <AnimatePresence>
+            {toasts.map((t) => (
+              <motion.div
+                key={t.id}
+                layout
+                initial={
+                  isHemat
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: -22, scaleX: 0.45, scaleY: 1.16 }
+                }
+                animate={{ opacity: 1, y: 0, scaleX: 1, scaleY: 1 }}
+                exit={
+                  isHemat
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: -14, scaleX: 0.65, scaleY: 0.92 }
+                }
+                transition={isHemat ? { duration: 0.1 } : SPRING_GLASS}
+                className="pointer-events-auto relative overflow-hidden flex items-center justify-between gap-2.5 px-4 py-3 rounded-2xl kk-glass-toast kk-bg-blur text-[#111318] dark:text-white text-sm font-semibold"
               >
-                <X size={15} />
-              </button>
-              {!isHemat && (
-                <motion.span
-                  key={t.updatedAt ?? t.id}
-                  aria-hidden="true"
-                  initial={{ scaleX: 1 }}
-                  animate={{ scaleX: 0 }}
-                  transition={{ duration: 3, ease: 'linear' }}
-                  className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#0047FF] dark:bg-[#5B8CFF] origin-left opacity-75"
-                />
-              )}
-            </motion.div>
-          ))}
-        </AnimatePresence>
+                {t.kind === 'success' && (
+                  <span className="w-5 h-5 rounded-full bg-[#2BB673] text-white flex items-center justify-center shrink-0">
+                    <AnimatedCheckIcon size={12} />
+                  </span>
+                )}
+                <span className="flex-1">{t.text}</span>
+                {t.onUndo && (
+                  <TactileButton
+                    sound="pop"
+                    onClick={() => {
+                      t.onUndo?.();
+                      dismissToast(t.id);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#FF6B1A] text-white text-xs font-extrabold whitespace-nowrap"
+                  >
+                    {t.undoLabel || 'Urungkan'}
+                  </TactileButton>
+                )}
+                <button
+                  onClick={() => dismissToast(t.id)}
+                  className="opacity-70 hover:opacity-100 p-1"
+                  aria-label="Tutup notifikasi"
+                >
+                  <X size={15} />
+                </button>
+                {!isHemat && (
+                  <motion.span
+                    key={t.updatedAt ?? t.id}
+                    aria-hidden="true"
+                    initial={{ scaleX: 1 }}
+                    animate={{ scaleX: 0 }}
+                    transition={{ duration: 3, ease: 'linear' }}
+                    className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#0047FF] dark:bg-[#5B8CFF] origin-left opacity-80"
+                  />
+                )}
+              </motion.div>
+            ))}
+          </AnimatePresence>
         </div>
       </Portal>
     </div>
   );
 };
+

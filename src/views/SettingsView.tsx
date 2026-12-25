@@ -21,7 +21,7 @@ import {
   TactileButton,
   useMotionPrefs,
 } from '../components/TactileUI';
-import { SPRING_LIQUID, getIntensityTransition } from '../lib/motionPresets';
+import { SPRING_GLASS, SPRING_LIQUID, getIntensityTransition } from '../lib/motionPresets';
 import { playPop, playSuccess, playToggle } from '../lib/sound';
 import {
   buildExportPayload,
@@ -262,7 +262,7 @@ export const SettingsView: React.FC = () => {
 
       {/* Tabs: 2x2 grid on narrow phones so "Tempat sampah" is never clipped */}
       <LayoutGroup id="settings-tabs">
-        <div className="relative isolate grid grid-cols-2 sm:flex sm:flex-wrap gap-1 p-1 rounded-2xl bg-[#EEF1F5] dark:bg-[#1E2129] border border-[#111318]/8 dark:border-white/10">
+        <div className="relative isolate grid grid-cols-2 sm:flex sm:flex-wrap gap-1 p-1 rounded-2xl kk-glass-control">
           {([
             ['ekspor', 'Ekspor & impor'],
             ['umum', 'Tema & menu'],
@@ -276,14 +276,14 @@ export const SettingsView: React.FC = () => {
               className={`relative min-h-[42px] px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
                 tab === id
                   ? 'text-[#0047FF] dark:text-white'
-                  : 'text-[#111318]/60 dark:text-white/60 hover:text-[#111318] dark:hover:text-white'
+                  : 'text-[#111318]/65 dark:text-white/65 hover:text-[#111318] dark:hover:text-white'
               }`}
             >
               {tab === id && (
                 <motion.span
                   layoutId="settings-tab-pill"
-                  transition={getIntensityTransition(intensity, SPRING_LIQUID)}
-                  className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-white dark:bg-[#0047FF] shadow-sm"
+                  transition={getIntensityTransition(intensity, SPRING_GLASS)}
+                  className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-white dark:bg-[#0047FF] liquid-drop-pill"
                 />
               )}
               <span className="relative z-10">{label}</span>

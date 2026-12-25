@@ -170,6 +170,7 @@ interface AppContextValue {
 
   // Settings & activity
   updateSettings: (partial: Partial<AppSettings>) => Promise<void>;
+  toggleThemeWithWave: (origin?: { x: number; y: number }, targetMode?: AppSettings['themeMode']) => void;
   logActivity: (text: string, kind: ActivityItem['kind'], characterId?: string) => Promise<void>;
   importPayload: (payload: ExportPayload, strategy: 'merge' | 'overwrite' | 'skip') => Promise<{ added: number; updated: number; skipped: number }>;
   resetAllData: () => Promise<void>;
@@ -213,11 +214,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [drafts, setDrafts] = useState<CharacterDraft[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastsRef = useRef<ToastMessage[]>([]);
+  toastsRef.current = toasts;
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
   const clearToasts = useCallback(() => {
     toastTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
     toastTimersRef.current.clear();
+    toastsRef.current = [];
     setToasts([]);
   }, []);
 
@@ -234,7 +238,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.clearTimeout(existingTimer);
       toastTimersRef.current.delete(id);
     }
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+    setToasts((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      toastsRef.current = next;
+      return next;
+    });
   }, []);
 
   const pushToast = useCallback(
@@ -242,22 +250,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const normalizedText = msg.text.trim();
       const normalizedKind = msg.kind || 'info';
       const now = Date.now();
-      let targetId = '';
+      const current = toastsRef.current;
+      const existingMatch = current.find(
+        (t) => t.text.trim() === normalizedText && (t.kind || 'info') === normalizedKind
+      );
+      const targetId = existingMatch ? existingMatch.id : uid('toast');
 
-      setToasts((prev) => {
-        const match = prev.find(
-          (t) => t.text.trim() === normalizedText && (t.kind || 'info') === normalizedKind
+      let nextList: ToastMessage[];
+      if (existingMatch) {
+        nextList = current.map((t) =>
+          t.id === existingMatch.id ? { ...t, ...msg, updatedAt: now } : t
         );
-        if (match) {
-          targetId = match.id;
-          return prev.map((t) =>
-            t.id === match.id ? { ...match, ...msg, updatedAt: now } : t
-          );
-        }
-        targetId = uid('toast');
-        const nextList = [...prev, { ...msg, id: targetId, updatedAt: now }];
-        if (nextList.length > 3) {
-          const evicted = nextList.slice(0, nextList.length - 3);
+      } else {
+        const added: ToastMessage = { ...msg, id: targetId, updatedAt: now };
+        const combined = [...current, added];
+        if (combined.length > 3) {
+          const evicted = combined.slice(0, combined.length - 3);
           evicted.forEach((ev) => {
             const tm = toastTimersRef.current.get(ev.id);
             if (tm !== undefined) {
@@ -265,22 +273,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               toastTimersRef.current.delete(ev.id);
             }
           });
-          return nextList.slice(-3);
+          nextList = combined.slice(-3);
+        } else {
+          nextList = combined;
         }
-        return nextList;
-      });
-
-      if (targetId) {
-        const oldTimer = toastTimersRef.current.get(targetId);
-        if (oldTimer !== undefined) {
-          window.clearTimeout(oldTimer);
-        }
-        const timerId = window.setTimeout(() => {
-          toastTimersRef.current.delete(targetId);
-          setToasts((prev) => prev.filter((t) => t.id !== targetId));
-        }, 3000);
-        toastTimersRef.current.set(targetId, timerId);
       }
+
+      toastsRef.current = nextList;
+      setToasts(nextList);
+
+      const oldTimer = toastTimersRef.current.get(targetId);
+      if (oldTimer !== undefined) {
+        window.clearTimeout(oldTimer);
+      }
+      const timerId = window.setTimeout(() => {
+        toastTimersRef.current.delete(targetId);
+        setToasts((prev) => {
+          const filtered = prev.filter((t) => t.id !== targetId);
+          toastsRef.current = filtered;
+          return filtered;
+        });
+      }, 3000);
+      toastTimersRef.current.set(targetId, timerId);
     },
     []
   );
@@ -1014,9 +1028,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (washTimerRef.current) window.clearTimeout(washTimerRef.current);
       washTimerRef.current = window.setTimeout(() => {
         setThemeWash((prev) => (prev?.key === k ? null : prev));
-      }, 270);
+      }, 360);
     },
     [settings.animationsEnabled, settings.motionIntensity]
+  );
+
+  const toggleThemeWithWave = useCallback(
+    (origin?: { x: number; y: number }, targetMode?: AppSettings['themeMode']) => {
+      const currentIsDark =
+        settings.themeMode === 'dark' ||
+        (settings.themeMode === 'system' &&
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches);
+      const nextMode: AppSettings['themeMode'] = targetMode ?? (currentIsDark ? 'light' : 'dark');
+      const nextIsDark =
+        nextMode === 'dark' ||
+        (nextMode === 'system' &&
+          typeof window !== 'undefined' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+      const allowMotion =
+        settings.animationsEnabled &&
+        settings.motionIntensity !== 'hemat' &&
+        typeof window !== 'undefined' &&
+        !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const ox = origin?.x ?? (typeof window !== 'undefined' ? window.innerWidth - 36 : 200);
+      const oy = origin?.y ?? 28;
+
+      const doc =
+        typeof document !== 'undefined'
+          ? (document as Document & {
+              startViewTransition?: (cb: () => void) => {
+                ready: Promise<void>;
+                finished: Promise<void>;
+              };
+            })
+          : null;
+
+      if (allowMotion && doc && typeof doc.startViewTransition === 'function') {
+        const maxRadius = Math.hypot(
+          Math.max(ox, window.innerWidth - ox),
+          Math.max(oy, window.innerHeight - oy)
+        );
+        document.documentElement.dataset.themeWave = '1';
+        try {
+          const transition = doc.startViewTransition(() => {
+            document.documentElement.classList.toggle('dark', nextIsDark);
+            flushSync(() => {
+              setSettings((prev) => {
+                const next = { ...prev, themeMode: nextMode };
+                setKV('settings', next).catch(console.error);
+                return next;
+              });
+            });
+          });
+          transition.ready
+            .then(() => {
+              document.documentElement.animate(
+                {
+                  clipPath: [
+                    `circle(0px at ${ox}px ${oy}px)`,
+                    `circle(${maxRadius}px at ${ox}px ${oy}px)`,
+                  ],
+                },
+                {
+                  duration: 380,
+                  easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                  pseudoElement: '::view-transition-new(root)',
+                }
+              );
+            })
+            .catch(() => {});
+          transition.finished.finally(() => {
+            delete document.documentElement.dataset.themeWave;
+          });
+          return;
+        } catch {
+          delete document.documentElement.dataset.themeWave;
+        }
+      }
+
+      updateSettings({ themeMode: nextMode });
+      if (allowMotion) {
+        triggerThemeWash(nextIsDark ? '#14161B' : '#38BDF8', { x: ox, y: oy });
+      }
+    },
+    [settings.themeMode, settings.animationsEnabled, settings.motionIntensity, updateSettings, triggerThemeWash]
   );
 
   const clearCharFlight = useCallback((key: number) => {
@@ -1339,6 +1437,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveDraft,
       deleteDraft,
       updateSettings,
+      toggleThemeWithWave,
       logActivity,
       importPayload,
       resetAllData,
@@ -1416,6 +1515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveDraft,
       deleteDraft,
       updateSettings,
+      toggleThemeWithWave,
       logActivity,
       importPayload,
       resetAllData,

@@ -9,6 +9,13 @@ export const SPRING_SNAP: Transition = {
   mass: 0.65,
 };
 
+export const SPRING_GLASS: Transition = {
+  type: 'spring',
+  stiffness: 420,
+  damping: 30,
+  mass: 0.85,
+};
+
 export const SPRING_BOUNCY: Transition = {
   type: 'spring',
   stiffness: 380,

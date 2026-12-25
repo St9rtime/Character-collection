@@ -17,6 +17,8 @@ interface CharImageProps {
   lazy?: boolean;
   /** Optional custom max dimension for cutout/thumbnail processing */
   maxDim?: number;
+  /** Use high-contrast white/dark silhouette when sitting directly on solid accent background */
+  fallbackOnAccent?: boolean;
 }
 
 const cutoutMemo = new Map<string, string>();
@@ -147,6 +149,7 @@ const CharImageInner: React.FC<CharImageProps> = ({
   transparentBg = false,
   lazy = false,
   maxDim,
+  fallbackOnAccent = false,
 }) => {
   const targetDim = maxDim ?? (lazy ? 520 : 820);
   const memoKey = src ? `${src}|${transparentBg ? 'cut' : 'raw'}|${targetDim}` : '';
@@ -227,6 +230,42 @@ const CharImageInner: React.FC<CharImageProps> = ({
   }, [src, transparentBg, targetDim, memoKey]);
 
   if (!src || failed) {
+    if (fallbackOnAccent && !silhouette) {
+      const cleanHex = accent.replace('#', '');
+      const fullHex = cleanHex.length === 3 ? cleanHex.split('').map((c) => c + c).join('') : cleanHex;
+      const num = parseInt(fullHex, 16);
+      const r = Number.isNaN(num) ? 0 : (num >> 16) & 255;
+      const g = Number.isNaN(num) ? 71 : (num >> 8) & 255;
+      const b = Number.isNaN(num) ? 255 : num & 255;
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      const fg = lum > 0.66 ? '#111318' : '#FFFFFF';
+      const fgMuted = lum > 0.66 ? 'rgba(17,19,24,0.12)' : 'rgba(255,255,255,0.18)';
+
+      return (
+        <div
+          className={`flex flex-col items-center justify-center gap-2.5 select-none p-4 ${className}`}
+          role="img"
+          aria-label={alt}
+        >
+          <div
+            className="w-24 h-24 rounded-full flex items-center justify-center border"
+            style={{ backgroundColor: fgMuted, borderColor: lum > 0.66 ? 'rgba(17,19,24,0.22)' : 'rgba(255,255,255,0.38)' }}
+          >
+            <UserRound style={{ color: fg, opacity: 0.9 }} size={52} strokeWidth={1.6} />
+          </div>
+          <span
+            className="max-w-full px-3 py-1 rounded-full text-center text-xs font-bold line-clamp-1"
+            style={{
+              color: fg,
+              backgroundColor: fgMuted,
+            }}
+          >
+            {alt}
+          </span>
+        </div>
+      );
+    }
+
     return (
       <div
         className={`flex flex-col items-center justify-center select-none ${className}`}

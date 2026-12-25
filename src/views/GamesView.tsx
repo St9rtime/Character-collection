@@ -10,7 +10,7 @@ import {
   EmptyStateIllustration,
   useMotionPrefs,
 } from '../components/TactileUI';
-import { SPRING_BOUNCY, SPRING_LIQUID, SPRING_SNAP, burstStickerConfetti } from '../lib/motionPresets';
+import { SPRING_BOUNCY, SPRING_GLASS, SPRING_LIQUID, SPRING_SNAP, burstStickerConfetti } from '../lib/motionPresets';
 import { playClick, playPop, playSuccess } from '../lib/sound';
 
 type GameTab = 'siluet' | 'kuis' | 'turnamen' | 'gacha';
@@ -243,7 +243,7 @@ export const GamesView: React.FC = () => {
 
       {/* Mode Switcher — 2x2 on narrow phones so "Gacha Harian" never clips */}
       <LayoutGroup id="games-tabs">
-        <div className="relative isolate grid grid-cols-2 sm:flex sm:flex-wrap gap-1 p-1 rounded-2xl bg-[#EEF1F5] dark:bg-[#1E2129] border border-[#111318]/8 dark:border-white/10">
+        <div className="relative isolate grid grid-cols-2 sm:flex sm:flex-wrap gap-1 p-1 rounded-2xl kk-glass-control">
           {tabs.map((t) => {
             const Icon = t.icon;
             const act = tab === t.id;
@@ -255,14 +255,14 @@ export const GamesView: React.FC = () => {
                 className={`relative min-h-[42px] px-2.5 sm:px-4 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap flex items-center justify-center gap-1.5 transition-colors ${
                   act
                     ? 'text-[#0047FF] dark:text-white'
-                    : 'text-[#111318]/60 dark:text-white/60 hover:text-[#111318] dark:hover:text-white'
+                    : 'text-[#111318]/65 dark:text-white/65 hover:text-[#111318] dark:hover:text-white'
                 }`}
               >
                 {act && (
                   <motion.span
                     layoutId="game-tab-line"
-                    transition={isHemat ? { duration: 0.14 } : SPRING_LIQUID}
-                    className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-white dark:bg-[#0047FF] shadow-sm"
+                    transition={isHemat ? { duration: 0.14 } : SPRING_GLASS}
+                    className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-white dark:bg-[#0047FF] liquid-drop-pill"
                   />
                 )}
                 <span className="relative z-10 inline-flex items-center gap-1.5">

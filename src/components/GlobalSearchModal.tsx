@@ -33,22 +33,32 @@ export const GlobalSearchModal: React.FC = () => {
     const timer = window.setTimeout(() => inputRef.current?.focus(), 60);
 
     const vv = window.visualViewport;
-    const syncViewport = () => {
-      if (!vv) {
-        setViewportStyle({ top: 0, height: window.innerHeight });
+    let lastWidth = window.innerWidth;
+    let lastTop = -1;
+    let lastH = -1;
+    const syncViewport = (fromWindowResize = false) => {
+      if (fromWindowResize && !vv && window.innerWidth === lastWidth) {
         return;
       }
-      setViewportStyle({ top: vv.offsetTop, height: vv.height });
+      lastWidth = window.innerWidth;
+      const nextTop = vv ? vv.offsetTop : 0;
+      const nextH = vv ? vv.height : window.innerHeight;
+      if (nextTop === lastTop && nextH === lastH) return;
+      lastTop = nextTop;
+      lastH = nextH;
+      setViewportStyle({ top: nextTop, height: nextH });
     };
-    syncViewport();
-    vv?.addEventListener('resize', syncViewport);
-    vv?.addEventListener('scroll', syncViewport);
-    window.addEventListener('resize', syncViewport);
+    const onVvChange = () => syncViewport(false);
+    const onWinResize = () => syncViewport(true);
+    syncViewport(false);
+    vv?.addEventListener('resize', onVvChange);
+    vv?.addEventListener('scroll', onVvChange);
+    window.addEventListener('resize', onWinResize, { passive: true });
     return () => {
       window.clearTimeout(timer);
-      vv?.removeEventListener('resize', syncViewport);
-      vv?.removeEventListener('scroll', syncViewport);
-      window.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('resize', onVvChange);
+      vv?.removeEventListener('scroll', onVvChange);
+      window.removeEventListener('resize', onWinResize);
     };
   }, [searchOpen]);
 

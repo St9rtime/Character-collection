@@ -58,6 +58,10 @@ export function playNav() {
   playVariant(0, 0.38, 1.08, 0.06);
 }
 
+export function playTick() {
+  playVariant(0, 0.22, 1.38, 0.04);
+}
+
 export function playToggle(on: boolean) {
   playVariant(on ? 1 : 2, 0.42, on ? 1.18 : 0.86, 0.05);
 }

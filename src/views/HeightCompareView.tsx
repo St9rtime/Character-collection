@@ -588,9 +588,13 @@ export const HeightCompareView: React.FC = () => {
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastW = el.clientWidth;
     const ro = new ResizeObserver((roEntries) => {
-      const w = roEntries[0]?.contentRect?.width || 0;
-      if (w > 0) setStageWidth(w);
+      const w = Math.round(roEntries[0]?.contentRect?.width || 0);
+      if (w > 0 && w !== lastW) {
+        lastW = w;
+        setStageWidth(w);
+      }
     });
     ro.observe(el);
     return () => ro.disconnect();

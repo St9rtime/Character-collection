@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Image, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Check, ChevronDown, Image, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { decodeImageUrl, isImageDecoded } from '../components/CharImage';
+import { Glass } from '../components/Glass';
 import { Portal, useBodyScrollLock } from '../components/Portal';
-import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
-import { SPRING_LIQUID, SPRING_SNAP } from '../lib/motionPresets';
-import { playClick, playSheetClose } from '../lib/sound';
+import { AnimatedTitle, EmptyStateIllustration, SafePressButton, useMotionPrefs } from '../components/TactileUI';
+import { SPRING_GLASS, SPRING_LIQUID } from '../lib/motionPresets';
+import { playClick, playSheetClose, playSheetOpen } from '../lib/sound';
 
 interface PhotoEntry {
   id: string;
@@ -25,40 +26,41 @@ const GalleryTile: React.FC<{
   onOpen: (p: PhotoEntry) => void;
 }> = React.memo(({ photo, idx, isHemat, onOpen }) => {
   return (
-    <motion.button
+    <motion.div
       initial={isHemat ? false : { opacity: 1, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      whileTap={isHemat ? undefined : { scale: 0.96 }}
       transition={
         isHemat
           ? { duration: 0.1 }
-          : {
-              y: { duration: 0.22, delay: Math.min(6, idx) * 0.025, ease: [0.22, 1, 0.36, 1] },
-              scale: SPRING_SNAP,
-            }
+          : { duration: 0.22, delay: Math.min(6, idx) * 0.025, ease: [0.22, 1, 0.36, 1] }
       }
-      onClick={() => onOpen(photo)}
-      className="group break-inside-avoid block w-full rounded-lg overflow-hidden bg-[#EEF1F5] dark:bg-[#1E2129] text-left relative"
+      className="break-inside-avoid"
     >
-      <div className="relative w-full overflow-hidden">
-        <img
-          src={photo.url}
-          alt={photo.caption}
-          loading="eager"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          className="w-full h-auto block transition-transform duration-200 group-hover:scale-[1.03] opacity-100"
-        />
-      </div>
-      <div className="p-3 bg-[#EEF1F5] dark:bg-[#1E2129]">
-        <div className="font-display font-bold text-xs text-[#111318] dark:text-white truncate">
-          {photo.charName}
+      <SafePressButton
+        pressScale={0.97}
+        onClick={() => onOpen(photo)}
+        className="group block w-full rounded-lg overflow-hidden kk-glass-card-lite text-left relative"
+      >
+        <div className="relative w-full overflow-hidden">
+          <img
+            src={photo.url}
+            alt={photo.caption}
+            loading="eager"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="w-full h-auto block transition-transform duration-200 group-hover:scale-[1.03] opacity-100"
+          />
         </div>
-        <div className="text-[11px] text-[#111318]/60 dark:text-white/60 truncate">
-          {photo.caption}
+        <div className="p-3 bg-[#EEF1F5]/75 dark:bg-[#1E2129]/80">
+          <div className="font-display font-bold text-xs text-[#111318] dark:text-white truncate">
+            {photo.charName}
+          </div>
+          <div className="text-[11px] text-[#111318]/60 dark:text-white/60 truncate">
+            {photo.caption}
+          </div>
         </div>
-      </div>
-    </motion.button>
+      </SafePressButton>
+    </motion.div>
   );
 });
 
@@ -66,8 +68,9 @@ export const GalleryView: React.FC = () => {
   const { characters, fandoms, openCharacter } = useApp();
   const { isHemat } = useMotionPrefs();
   const [fandomFilter, setFandomFilter] = useState('all');
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [lightbox, setLightbox] = useState<PhotoEntry | null>(null);
-  useBodyScrollLock(Boolean(lightbox));
+  useBodyScrollLock(Boolean(lightbox) || filterSheetOpen);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const pinchRef = useRef<{ dist: number; startScale: number } | null>(null);
@@ -241,18 +244,32 @@ export const GalleryView: React.FC = () => {
           </p>
         </div>
 
-        <select
-          value={fandomFilter}
-          onChange={(e) => setFandomFilter(e.target.value)}
-          className="input-glow min-h-[42px] px-3.5 rounded-md bg-[#EEF1F5] dark:bg-[#1E2129] text-sm font-bold text-[#111318] dark:text-white"
+        <SafePressButton
+          pressScale={0.96}
+          type="button"
+          onClick={() => {
+            playSheetOpen();
+            setFilterSheetOpen(true);
+          }}
+          className="min-h-[42px] px-4 rounded-xl glass-btn text-sm font-bold text-[#111318] dark:text-white inline-flex items-center gap-2 max-w-[220px]"
+          aria-haspopup="listbox"
+          aria-expanded={filterSheetOpen}
         >
-          <option value="all">Semua universe</option>
-          {fandoms.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.name}
-            </option>
-          ))}
-        </select>
+          {fandomFilter !== 'all' && (
+            <span
+              className="w-2.5 h-2.5 rounded-full shrink-0"
+              style={{
+                backgroundColor: fandoms.find((f) => f.id === fandomFilter)?.color || '#0047FF',
+              }}
+            />
+          )}
+          <span className="truncate">
+            {fandomFilter === 'all'
+              ? 'Semua universe'
+              : fandoms.find((f) => f.id === fandomFilter)?.name || 'Semua universe'}
+          </span>
+          <ChevronDown size={16} className="opacity-70 shrink-0" />
+        </SafePressButton>
       </div>
 
       {photos.length === 0 ? (
@@ -350,6 +367,107 @@ export const GalleryView: React.FC = () => {
                 Buka profil
               </button>
             </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
+
+      {/* Stage 5.2: Liquid Glass Universe Filter Bottom Sheet / Picker */}
+      <Portal>
+        <AnimatePresence>
+          {filterSheetOpen && (
+            <motion.div
+              key="gallery-filter-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => {
+                playSheetClose();
+                setFilterSheetOpen(false);
+              }}
+              className="fixed inset-0 z-[82] bg-black/50 flex items-end sm:items-center justify-center p-2 sm:p-4"
+            >
+              <motion.div
+                initial={isHemat ? { opacity: 0 } : { opacity: 0, y: 28, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={isHemat ? { opacity: 0 } : { opacity: 0, y: 20, scale: 0.96 }}
+                transition={isHemat ? { duration: 0.1 } : SPRING_GLASS}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm"
+                role="listbox"
+                aria-label="Filter universe"
+              >
+                <Glass variant="heavy" glare={!isHemat} className="rounded-[26px] p-4 space-y-3 kk-bg-blur max-h-[75svh] flex flex-col">
+                  <div className="w-10 h-1 rounded-full bg-[#111318]/20 dark:bg-white/25 mx-auto sm:hidden" />
+                  <div className="flex items-center justify-between px-1">
+                    <h2 className="font-display font-extrabold text-base text-[#111318] dark:text-white">
+                      Filter Universe
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSheetClose();
+                        setFilterSheetOpen(false);
+                      }}
+                      className="w-8 h-8 rounded-xl glass-btn flex items-center justify-center text-[#111318]/75 dark:text-white/75"
+                      aria-label="Tutup filter"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="space-y-1.5 overflow-y-auto overscroll-contain pr-0.5">
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={fandomFilter === 'all'}
+                      onClick={() => {
+                        playClick();
+                        setFandomFilter('all');
+                        setFilterSheetOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
+                        fandomFilter === 'all'
+                          ? 'bg-[#0047FF] text-white shadow-sm'
+                          : 'text-[#111318] dark:text-white hover:bg-[#111318]/[0.06] dark:hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <span>Semua universe</span>
+                      {fandomFilter === 'all' && <Check size={16} />}
+                    </button>
+                    {fandoms.map((f) => {
+                      const active = fandomFilter === f.id;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            playClick();
+                            setFandomFilter(f.id);
+                            setFilterSheetOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
+                            active
+                              ? 'bg-[#0047FF] text-white shadow-sm'
+                              : 'text-[#111318] dark:text-white hover:bg-[#111318]/[0.06] dark:hover:bg-white/[0.08]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className="w-3 h-3 rounded-full shrink-0 ring-1 ring-white/40"
+                              style={{ backgroundColor: f.color }}
+                            />
+                            <span className="truncate">{f.name}</span>
+                          </span>
+                          {active && <Check size={16} className="shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Glass>
+              </motion.div>
             </motion.div>
           )}
         </AnimatePresence>

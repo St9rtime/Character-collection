@@ -124,7 +124,6 @@ export const AchievementsView: React.FC = () => {
                   burstStickerConfetti('normal', [b.color, '#FFD166', '#FFFFFF']);
                 }
               }}
-              whileTap={isHemat || !unlocked ? undefined : { scale: 0.96 }}
               transition={
                 isHemat
                   ? { duration: 0.12 }

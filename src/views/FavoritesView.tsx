@@ -190,7 +190,6 @@ export const FavoritesView: React.FC = () => {
                     key={c.id}
                     initial={isHemat ? false : { opacity: 1, y: 10, scale: 0.97 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    whileTap={isHemat ? undefined : { scale: 0.96 }}
                     transition={
                       isHemat
                         ? { duration: 0.12 }

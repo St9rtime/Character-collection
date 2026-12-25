@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion, type PanInfo } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useMotionValue, useTransform, type PanInfo } from 'motion/react';
 import {
   ArrowLeft,
   BarChart3,
@@ -22,18 +22,18 @@ import { exportCharacterCardDownload } from '../lib/exportImport';
 import { uid } from '../lib/db';
 import { RELATION_META, type Character, type CharacterVersion, type MotionIntensity, type RelationshipLink } from '../types';
 import { CharImage, primeCharImageCache } from '../components/CharImage';
+import { Glass } from '../components/Glass';
 import { Portal, useBodyScrollLock } from '../components/Portal';
 import { RadarChart } from '../components/RadarChart';
 import {
   ActionMorphButton,
   AnimatedCounter,
-  LiquidGlassSurface,
   TactileButton,
   useMotionPrefs,
 } from '../components/TactileUI';
 import {
   SPRING_BOUNCY,
-  SPRING_LIQUID,
+  SPRING_GLASS,
   SPRING_SNAP,
   burstHeartConfetti,
   getIntensityTransition,
@@ -658,14 +658,8 @@ export const CharacterDetailView: React.FC = () => {
     pushToast({ text: 'Catatan disimpan.', kind: 'success' });
   };
 
-  const handleStageDragEnd = (_: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    if (characters.length < 2) return;
-    if (info.offset.x > 65 || info.velocity.x > 340) {
-      goPrev();
-    } else if (info.offset.x < -65 || info.velocity.x < -340) {
-      goNext();
-    }
-  };
+  const sheetHandleY = useMotionValue(0);
+  const sheetDynamicRadius = useTransform(sheetHandleY, [-80, 0, 140], [18, 26, 40]);
 
   const handleDetailTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (zoomSrc || characters.length < 2 || e.touches.length !== 1) return;
@@ -701,7 +695,7 @@ export const CharacterDetailView: React.FC = () => {
 
     if (!tr.locked) {
       if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
-      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+      if (Math.abs(dx) > Math.abs(dy) * 2) {
         tr.locked = 'h';
       } else {
         tr.locked = 'v';
@@ -768,7 +762,7 @@ export const CharacterDetailView: React.FC = () => {
     { id: 'catatan', label: 'Catatan' },
   ];
 
-  const tabTransition = getIntensityTransition(intensity, SPRING_LIQUID, speed);
+  const tabTransition = getIntensityTransition(intensity, SPRING_GLASS, speed);
   const prevChar =
     characters.length > 1 && charIndex >= 0
       ? characters[(charIndex - 1 + characters.length) % characters.length]
@@ -1122,13 +1116,10 @@ export const CharacterDetailView: React.FC = () => {
 
       {/* Sliding Liquid Tab Strip — isolated so pill always renders behind labels */}
       <LayoutGroup id={`detail-tabs-${character.id}`}>
-        <motion.div
-          key={`tabs-${character.id}`}
-          layoutScroll
-          initial={isHemat ? false : { opacity: 1, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={isHemat ? { duration: 0.08 } : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="relative isolate flex gap-1 overflow-x-auto soft-scroll p-1 rounded-2xl glass-chip"
+        <Glass
+          variant="control"
+          glare={false}
+          className="relative isolate flex gap-1 overflow-x-auto soft-scroll p-1 rounded-2xl"
         >
           {tabs.map((t, tIdx) => {
             const isAct = tab === t.id;
@@ -1145,7 +1136,7 @@ export const CharacterDetailView: React.FC = () => {
                 className={`relative px-3.5 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap shrink-0 transition-colors ${
                   isAct
                     ? 'text-white'
-                    : 'text-[#111318]/65 dark:text-white/65 hover:text-[#111318] dark:hover:text-white'
+                    : 'text-[#111318]/70 dark:text-white/70 hover:text-[#111318] dark:hover:text-white'
                 }`}
               >
                 {isAct && (
@@ -1160,7 +1151,7 @@ export const CharacterDetailView: React.FC = () => {
               </button>
             );
           })}
-        </motion.div>
+        </Glass>
       </LayoutGroup>
 
       {/* TAB CONTENT — instant mount without exit delay so Statistik radar draws immediately */}
@@ -1281,13 +1272,8 @@ export const CharacterDetailView: React.FC = () => {
           </div>
         )}
 
-        {/* BOLD FULL-BLEED COLOR-BLOCK STAGE — smooth color melt on character switch */}
-        <motion.div
-          drag={isHemat || characters.length < 2 ? false : 'x'}
-          dragConstraints={{ left: 0, right: 0 }}
-          dragElastic={0.28}
-          onDragEnd={handleStageDragEnd}
-          data-no-swipe="true"
+        {/* BOLD FULL-BLEED COLOR-BLOCK STAGE — smooth color melt on character switch (vertical pan-y safe) */}
+        <div
           className="relative lg:w-[44%] xl:w-[42%] h-[48svh] lg:h-full shrink-0 flex items-end justify-center overflow-hidden touch-pan-y"
           style={{
             backgroundColor: accent,
@@ -1306,7 +1292,7 @@ export const CharacterDetailView: React.FC = () => {
 
           {/* Mobile Liquid Glass Top Bar over Color Block */}
           <div className="lg:hidden absolute top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 z-20 flex items-center justify-between gap-2">
-          <LiquidGlassSurface variant="bar" refract={false} glare={!isHemat} className="rounded-xl liquid-glass-sheen">
+          <Glass variant="bar" glare={!isHemat} className="rounded-xl kk-bg-blur">
             <TactileButton
               sound="none"
               rippleColor="rgba(255,255,255,0.4)"
@@ -1315,9 +1301,9 @@ export const CharacterDetailView: React.FC = () => {
             >
               <ArrowLeft size={17} /> Kembali
             </TactileButton>
-          </LiquidGlassSurface>
+          </Glass>
           {(characters.length > 1 || displayArt) && (
-            <LiquidGlassSurface variant="bar" refract={false} glare={false} className="flex items-center rounded-xl p-0.5 gap-0.5 liquid-glass-sheen">
+            <Glass variant="bar" glare={!isHemat} className="flex items-center rounded-xl p-0.5 gap-0.5 kk-bg-blur">
               {characters.length > 1 && (
                 <>
                   <TactileButton
@@ -1347,7 +1333,7 @@ export const CharacterDetailView: React.FC = () => {
                   <ZoomIn size={18} />
                 </TactileButton>
               )}
-            </LiquidGlassSurface>
+            </Glass>
           )}
         </div>
 
@@ -1432,7 +1418,7 @@ export const CharacterDetailView: React.FC = () => {
             <ChevronRight size={11} />
           </div>
         )}
-      </motion.div>
+      </div>
 
       {/* Desktop Right Editorial Column */}
       <div className="hidden lg:block flex-1 h-full overflow-y-auto soft-scroll bg-white dark:bg-[#14161B] px-10 xl:px-16 py-9">
@@ -1448,11 +1434,15 @@ export const CharacterDetailView: React.FC = () => {
           animate={{
             y: sheetExpanded ? 0 : '32svh',
           }}
-          transition={getIntensityTransition(intensity, SPRING_SNAP, speed)}
+          transition={getIntensityTransition(intensity, SPRING_GLASS, speed)}
           onAnimationStart={() => setSheetMoving(true)}
           onAnimationComplete={() => setSheetMoving(false)}
           data-moving={sheetMoving ? 'true' : undefined}
-          className={`pointer-events-auto h-full w-full rounded-t-3xl liquid-glass-heavy liquid-glass-sheen flex flex-col overflow-hidden ${
+          style={{
+            borderTopLeftRadius: isHemat ? 24 : sheetDynamicRadius,
+            borderTopRightRadius: isHemat ? 24 : sheetDynamicRadius,
+          }}
+          className={`pointer-events-auto h-full w-full kk-glass-heavy kk-bg-blur flex flex-col overflow-hidden ${
             sheetMoving ? 'will-change-transform' : ''
           }`}
         >
@@ -1460,7 +1450,11 @@ export const CharacterDetailView: React.FC = () => {
             drag={isHemat ? false : 'y'}
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={0.18}
-            onDragEnd={handleSheetDragEnd}
+            style={{ y: sheetHandleY }}
+            onDragEnd={(ev, info) => {
+              sheetHandleY.set(0);
+              handleSheetDragEnd(ev, info);
+            }}
             className="py-2.5 flex flex-col items-center cursor-grab active:cursor-grabbing shrink-0 touch-none"
             onClick={() => {
               playPop();
@@ -1468,7 +1462,7 @@ export const CharacterDetailView: React.FC = () => {
             }}
           >
             <div className="w-12 h-1.5 rounded-full bg-[#111318]/25 dark:bg-white/30" />
-            <span className="text-[11px] font-semibold text-[#111318]/60 dark:text-white/60 mt-1">
+            <span className="text-[11px] font-semibold text-[#111318]/65 dark:text-white/65 mt-1">
               {sheetExpanded ? 'Geser turun' : 'Tarik ke atas · Geser turun tutup'}
             </span>
           </motion.div>
