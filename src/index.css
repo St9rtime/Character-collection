@@ -54,7 +54,7 @@
 
   #root {
     height: 100%;
-    height: 100svh;
+    height: 100dvh;
     overflow: hidden;
     overscroll-behavior: none;
   }
@@ -85,6 +85,7 @@
 /* Subtle scrollbars */
 .soft-scroll {
   overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .soft-scroll::-webkit-scrollbar {
   width: 6px;

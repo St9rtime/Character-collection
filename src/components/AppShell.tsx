@@ -253,7 +253,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     : { duration: 0.24 * speedFactor, ease: [0.22, 1, 0.36, 1] as const };
 
   return (
-    <div className="min-h-screen flex bg-[#F7F9FC] dark:bg-[#101218] text-[#111318] dark:text-[#F3F5F8] relative">
+    <div className="h-full w-full overflow-hidden flex bg-[#F7F9FC] dark:bg-[#101218] text-[#111318] dark:text-[#F3F5F8] relative">
       {/* Top Scroll Progress Bar (GPU scaleX only, header layer z-[35]) */}
       {!isHemat && (
         <motion.div
@@ -271,7 +271,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Desktop Floating Liquid Glass Sidebar */}
       <div
-        className="hidden lg:block sticky top-0 h-screen p-3.5 shrink-0 z-20"
+        className="hidden lg:block h-full p-3.5 shrink-0 z-20"
         style={!isHemat ? ({ viewTransitionName: 'kk-sidebar' } as React.CSSProperties) : undefined}
       >
         <LiquidGlassSurface
@@ -454,7 +454,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <main
           id={SCROLL_CONTAINER_ID}
           ref={setMainScrollEl}
-          className="relative z-10 isolate flex-1 min-w-0 min-h-0 h-full overflow-y-auto overflow-x-hidden overscroll-none soft-scroll pt-[54px] lg:pt-0 pb-[calc(9.75rem+env(safe-area-inset-bottom))] lg:pb-12"
+          className="relative z-10 isolate flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain touch-pan-y soft-scroll pt-[54px] lg:pt-0 pb-[calc(9.75rem+env(safe-area-inset-bottom))] lg:pb-12"
         >
           <PullToRefresh onRefresh={handlePullRefresh}>
             <div className="w-full max-w-[1260px] mx-auto px-4 sm:px-6 lg:px-10 pt-5 pb-4 lg:py-8">
