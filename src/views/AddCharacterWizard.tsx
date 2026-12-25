@@ -422,39 +422,38 @@ export const AddCharacterWizard: React.FC = () => {
             );
           })}
         </div>
-        <div className="relative h-2 rounded-full bg-[#EEF1F5] dark:bg-[#1E2129] overflow-hidden">
-          <motion.div
-            className="absolute inset-y-0 left-0 w-full origin-left rounded-full"
-            style={{
-              background: `linear-gradient(90deg, #0047FF 0%, ${form.themeColor || '#2BB673'} 100%)`,
-            }}
-            initial={false}
-            animate={{ scaleX: (step + 1) / STEPS.length }}
-            transition={isHemat ? { duration: 0.14 } : SPRING_LIQUID}
-          />
-          {!isHemat && (
-            <div
-              className="pointer-events-none absolute inset-y-0 left-0 w-full rounded-full opacity-40"
+        <div className="relative pt-1">
+          <div
+            className="relative h-2.5 rounded-full bg-[#111318]/[0.08] dark:bg-white/[0.12] overflow-hidden border border-white/55 dark:border-white/15"
+          >
+            <motion.div
+              className="absolute inset-y-0 left-0 w-full origin-left rounded-full overflow-hidden"
               style={{
-                background: 'linear-gradient(180deg, rgba(255,255,255,0.65) 0%, transparent 60%)',
+                background: `linear-gradient(90deg, #0047FF 0%, ${form.themeColor || '#2BB673'} 100%)`,
               }}
-            />
-          )}
+              initial={false}
+              animate={{ scaleX: (step + 1) / STEPS.length }}
+              transition={isHemat ? { duration: 0.14 } : SPRING_LIQUID}
+            >
+              {!isHemat && (
+                <span aria-hidden="true" className="kk-liquid-wave-strip absolute inset-0 opacity-45" />
+              )}
+              <span className="absolute inset-x-0 top-0 h-[42%] bg-white/50 rounded-full" />
+            </motion.div>
+          </div>
         </div>
       </div>
 
       {/* Main Split: Form + Live Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <div className="lg:col-span-8 space-y-5">
-          <AnimatePresence mode="wait" initial={false}>
-          {/* STEP 0: FOTO */}
+          {/* STEP 0: FOTO (no mode=wait blank gap — Bug C3) */}
           {step === 0 && (
             <motion.div
               key="wiz-step-0"
-              initial={isHemat ? { opacity: 0.8 } : { opacity: 0, x: stepDir * 24 }}
+              initial={isHemat ? false : { opacity: 0.65, x: stepDir * 16 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={isHemat ? { opacity: 0.8 } : { opacity: 0, x: -stepDir * 20 }}
-              transition={{ duration: isHemat ? 0.08 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: isHemat ? 0.06 : 0.18, ease: [0.22, 1, 0.36, 1] }}
               className="space-y-6"
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -1166,7 +1165,6 @@ export const AddCharacterWizard: React.FC = () => {
               </label>
             </motion.div>
           )}
-          </AnimatePresence>
 
           {/* Wizard Footer Nav */}
           <div className="flex items-center justify-between pt-5 border-t border-[#111318]/10 dark:border-white/10">

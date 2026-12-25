@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useLiquidOS } from '../context/LiquidOSContext';
 import { hexWithAlpha, prepareUploadedImage } from '../lib/imageUtils';
 import { uid } from '../lib/db';
 import type { Character, CustomFieldDef, CustomFieldType, Fandom, MotionIntensity } from '../types';
@@ -30,7 +31,6 @@ import { CharImage, decodeImageUrl, isImageDecoded, primeCharImageCache } from '
 import { Portal, useBodyScrollLock } from '../components/Portal';
 import { AnimatedTitle, EmptyStateIllustration, SafePressButton, useMotionPrefs, useSafePress } from '../components/TactileUI';
 import { useVisibleAnimation } from '../lib/frameLoop';
-import { useLongPressBinder } from '../lib/useLongPress';
 import { SPRING_BOUNCY, SPRING_LIQUID, SPRING_SNAP, burstHeartConfetti } from '../lib/motionPresets';
 import { playClick, playDelete, playNav, playPop, playSheetClose, playSheetOpen } from '../lib/sound';
 
@@ -135,7 +135,7 @@ const TiltCard: React.FC<{
 };
 
 type ViewMode = 'grid' | 'list' | 'shelf';
-type SortMode = 'newest' | 'name' | 'rating' | 'height_desc' | 'height_asc';
+type SortMode = 'custom' | 'newest' | 'name' | 'rating' | 'height_desc' | 'height_asc';
 
 const FandomCoverImg: React.FC<{ src: string; alt: string; disabled?: boolean }> = ({
   src,
@@ -184,13 +184,39 @@ const FandomPortalCard = React.memo<{
   total: number;
   count: number;
   isHemat: boolean;
+  jiggleMode: boolean;
+  bindLiquidItem: ReturnType<typeof useLiquidOS>['bindLiquidItem'];
+  onReorderFandom: (dragId: string, overId: string) => void;
   onOpen: (id: string) => void;
   onTogglePin: (fm: Fandom) => void;
   onMove: (idx: number, dir: -1 | 1) => void;
   onEdit: (fm: Fandom) => void;
   onDelete: (id: string) => void;
-}>(({ fm, idx, total, count, isHemat, onOpen, onTogglePin, onMove, onEdit, onDelete }) => (
+}>(({ fm, idx, total, count, isHemat, jiggleMode, bindLiquidItem, onReorderFandom, onOpen, onTogglePin, onMove, onEdit, onDelete }) => {
+  const dragBind = bindLiquidItem({
+    item: {
+      kind: 'fandom',
+      id: fm.id,
+      label: fm.name,
+      accent: fm.color,
+      imageUrl: fm.coverUrl || undefined,
+    },
+    contextMenu: {
+      title: fm.name,
+      subtitle: `${count} karakter`,
+      accent: fm.color,
+      onOpen: () => onOpen(fm.id),
+      onEdit: () => onEdit(fm),
+      onDelete: fm.isSystem ? undefined : () => onDelete(fm.id),
+    },
+    onReorder: onReorderFandom,
+    disabled: isHemat,
+  });
+
+  return (
   <motion.article
+    data-liquid-kind="fandom"
+    data-liquid-id={fm.id}
     initial={isHemat ? false : { opacity: 0, y: 12 }}
     animate={{ opacity: 1, y: 0 }}
     transition={
@@ -198,12 +224,18 @@ const FandomPortalCard = React.memo<{
         ? { duration: 0.1 }
         : { ...SPRING_LIQUID, delay: Math.min(5, idx) * 0.025 }
     }
-    className="group flex flex-col space-y-3"
+    className={`group flex flex-col space-y-3 ${jiggleMode && !isHemat ? 'kk-jiggle' : ''}`}
   >
     <TiltCard disabled={isHemat}>
       <SafePressButton
         pressScale={0.97}
+        onPointerDown={dragBind.onPointerDown}
+        onPointerMove={dragBind.onPointerMove}
+        onPointerUp={dragBind.onPointerUp}
+        onPointerCancel={dragBind.onPointerCancel}
+        onContextMenu={dragBind.onContextMenu}
         onClick={() => {
+          if (dragBind.consumeLiquidAction()) return;
           playNav();
           onOpen(fm.id);
         }}
@@ -285,7 +317,8 @@ const FandomPortalCard = React.memo<{
       </div>
     </div>
   </motion.article>
-));
+  );
+});
 
 const CollectionGridCard = React.memo<{
   c: Character;
@@ -295,11 +328,16 @@ const CollectionGridCard = React.memo<{
   selectMode: boolean;
   isHemat: boolean;
   intensity: MotionIntensity;
-  bindQuickPreview: ReturnType<typeof useLongPressBinder<Character>>['bind'];
-  consumeQuickPreview: () => boolean;
+  jiggleMode: boolean;
+  isMergeTarget: boolean;
+  bindLiquidItem: ReturnType<typeof useLiquidOS>['bindLiquidItem'];
+  onReorderChar: (dragId: string, overId: string) => void;
+  onMergeChar: (sourceId: string, targetId: string) => void;
   onToggleSelect: (id: string) => void;
   onOpenChar: (id: string, rect: DOMRect) => void;
-  onOpenRadial: (c: Character, clientX: number, clientY: number) => void;
+  onEditChar: (id: string) => void;
+  onCompareChar: (id: string) => void;
+  onDeleteChar: (id: string) => void;
   onToggleFav: (id: string) => void;
 }>(({
   c,
@@ -309,17 +347,47 @@ const CollectionGridCard = React.memo<{
   selectMode,
   isHemat,
   intensity,
-  bindQuickPreview,
-  consumeQuickPreview,
+  jiggleMode,
+  isMergeTarget,
+  bindLiquidItem,
+  onReorderChar,
+  onMergeChar,
   onToggleSelect,
   onOpenChar,
-  onOpenRadial,
+  onEditChar,
+  onCompareChar,
+  onDeleteChar,
   onToggleFav,
 }) => {
   const { pressed, handlers: pressHandlers } = useSafePress(isHemat);
-  const lpBind = bindQuickPreview(c);
+  const dragBind = bindLiquidItem({
+    item: {
+      kind: 'char',
+      id: c.id,
+      label: c.name,
+      accent: c.themeColor,
+      imageUrl: c.avatarUrl || c.fullBodyUrl || undefined,
+    },
+    contextMenu: {
+      title: c.name,
+      subtitle: fandomName,
+      accent: c.themeColor,
+      isFavorite: c.isFavorite,
+      onOpen: () => onOpenChar(c.id, new DOMRect()),
+      onEdit: () => onEditChar(c.id),
+      onToggleFavorite: () => onToggleFav(c.id),
+      onCompare: () => onCompareChar(c.id),
+      onDelete: () => onDeleteChar(c.id),
+    },
+    onReorder: onReorderChar,
+    onMergeIntoFolder: onMergeChar,
+    disabled: isHemat || selectMode,
+  });
+
   return (
   <motion.div
+    data-liquid-kind="char"
+    data-liquid-id={c.id}
     initial={isHemat ? false : { opacity: 0, y: 12 }}
     animate={{ opacity: 1, y: 0, scale: pressed ? 0.97 : 1 }}
     transition={
@@ -327,35 +395,30 @@ const CollectionGridCard = React.memo<{
         ? { duration: 0.08 }
         : { duration: 0.18, ease: [0.22, 1, 0.36, 1], delay: Math.min(5, idx) * 0.02 }
     }
-    {...lpBind}
     onPointerDown={(e) => {
       pressHandlers.onPointerDown(e);
-      lpBind.onPointerDown?.(e);
+      dragBind.onPointerDown(e);
     }}
     onPointerMove={(e) => {
       pressHandlers.onPointerMove(e);
-      lpBind.onPointerMove?.(e);
+      dragBind.onPointerMove(e);
     }}
-    onPointerUp={() => {
+    onPointerUp={(e) => {
       pressHandlers.onPointerUp();
-      lpBind.onPointerUp?.();
+      dragBind.onPointerUp(e);
     }}
-    onPointerCancel={() => {
+    onPointerCancel={(e) => {
       pressHandlers.onPointerCancel();
-      lpBind.onPointerCancel?.();
+      dragBind.onPointerCancel(e);
     }}
     onPointerLeave={() => {
       pressHandlers.onPointerLeave();
-      lpBind.onPointerLeave?.();
     }}
     onContextMenu={(e) => {
-      if (!selectMode) {
-        e.preventDefault();
-        onOpenRadial(c, e.clientX, e.clientY);
-      }
+      if (!selectMode) dragBind.onContextMenu(e);
     }}
     onClick={(e) => {
-      if (consumeQuickPreview()) return;
+      if (dragBind.consumeLiquidAction()) return;
       if (selectMode) {
         playClick();
         onToggleSelect(c.id);
@@ -364,9 +427,11 @@ const CollectionGridCard = React.memo<{
         onOpenChar(c.id, e.currentTarget.getBoundingClientRect());
       }
     }}
-    className="group cursor-pointer space-y-2.5 select-none"
+    className={`group cursor-pointer space-y-2.5 select-none rounded-xl ${
+      jiggleMode && !selectMode && !isHemat ? 'kk-jiggle' : ''
+    } ${isMergeTarget ? 'kk-merge-target' : ''}`}
   >
-    <TiltCard disabled={isHemat}>
+    <TiltCard disabled={isHemat || jiggleMode}>
       <div
         className={`aspect-[3/4] w-full rounded-lg flex items-end justify-center pt-4 overflow-hidden relative ${
           checked ? 'ring-4 ring-[#0047FF]' : ''
@@ -449,7 +514,6 @@ export const CollectionView: React.FC = () => {
     selectedFandomId,
     setSelectedFandomId,
     openCharacter,
-    openQuickPreview,
     toggleFavorite,
     trashCharacters,
     bulkUpdateCharacters,
@@ -458,8 +522,12 @@ export const CollectionView: React.FC = () => {
     reorderFandoms,
     startEditCharacter,
     jumpToHeightCompare,
+    mergeCharactersToFolder,
+    settings,
+    updateSettings,
     pushToast,
   } = useApp();
+  const { jiggleMode, hoveredMergeId, bindLiquidItem } = useLiquidOS();
   const { isHemat, intensity } = useMotionPrefs();
 
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
@@ -468,34 +536,17 @@ export const CollectionView: React.FC = () => {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [subFilter, setSubFilter] = useState('all');
   const [favOnly, setFavOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<SortMode>('newest');
+  const [sortBy, setSortBy] = useState<SortMode>(() =>
+    settings.characterOrder && settings.characterOrder.length > 0 ? 'custom' : 'newest'
+  );
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkTag, setBulkTag] = useState('');
   const [bulkTargetFandom, setBulkTargetFandom] = useState('');
   const [quickChar, setQuickChar] = useState<Character | null>(null);
-  const [radialPos, setRadialPos] = useState<{ x: number; y: number } | null>(null);
+  const [radialPos] = useState<{ x: number; y: number } | null>(null);
   const gridWrapRef = useRef<HTMLDivElement>(null);
   const gridVisible = useVisibleAnimation(gridWrapRef);
-
-  const openRadialMenu = useCallback((c: Character, clientX: number, clientY: number) => {
-    const vw = typeof window !== 'undefined' ? window.innerWidth : 360;
-    const vh = typeof window !== 'undefined' ? window.innerHeight : 640;
-    // Clamp center so orbiting radial buttons never clip off 360px phone edges
-    const x = Math.max(96, Math.min(vw - 96, clientX));
-    const y = Math.max(132, Math.min(vh - 140, clientY));
-    setRadialPos({ x, y });
-    setQuickChar(c);
-    playSheetOpen();
-  }, []);
-
-  const { bind: bindQuickPreview, consumeTriggered: consumeQuickPreview } = useLongPressBinder<Character>(
-    (c) => {
-      playSheetOpen();
-      openQuickPreview(c.id);
-    },
-    { delay: 420, disabled: selectMode }
-  );
 
   const [fandomModalOpen, setFandomModalOpen] = useState(false);
   const [editingFandom, setEditingFandom] = useState<Fandom | null>(null);
@@ -578,6 +629,20 @@ export const CollectionView: React.FC = () => {
     await reorderFandoms(list.map((f) => f.id));
   }, [fandoms, reorderFandoms]);
 
+  const handleReorderFandomById = useCallback(
+    (dragId: string, overId: string) => {
+      if (dragId === overId) return;
+      const ids = fandoms.map((f) => f.id);
+      const fromIdx = ids.indexOf(dragId);
+      const toIdx = ids.indexOf(overId);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const [moved] = ids.splice(fromIdx, 1);
+      ids.splice(toIdx, 0, moved);
+      void reorderFandoms(ids);
+    },
+    [fandoms, reorderFandoms]
+  );
+
   const handleOpenFandom = useCallback((id: string) => {
     setSubFilter('all');
     setSelectedFandomId(id);
@@ -609,14 +674,67 @@ export const CollectionView: React.FC = () => {
         c.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
+    const orderList = settings.characterOrder || [];
+    const orderRank = new Map<string, number>();
+    orderList.forEach((id, i) => orderRank.set(id, i));
     return [...list].sort((a, b) => {
+      if (sortBy === 'custom' && orderRank.size > 0) {
+        const ra = orderRank.get(a.id) ?? 99999;
+        const rb = orderRank.get(b.id) ?? 99999;
+        if (ra !== rb) return ra - rb;
+      }
       if (sortBy === 'name') return a.name.localeCompare(b.name);
       if (sortBy === 'rating') return b.rating - a.rating;
       if (sortBy === 'height_desc') return (b.heightCm || 0) - (a.heightCm || 0);
       if (sortBy === 'height_asc') return (a.heightCm || 9999) - (b.heightCm || 9999);
       return (b.discoveredAt || b.createdAt).localeCompare(a.discoveredAt || a.createdAt);
     });
-  }, [characters, selectedFandomId, query, subFilter, favOnly, sortBy]);
+  }, [characters, selectedFandomId, query, subFilter, favOnly, sortBy, settings.characterOrder]);
+
+  const handleReorderCharById = useCallback(
+    (dragId: string, overId: string) => {
+      if (dragId === overId) return;
+      const baseIds = characters.map((c) => c.id);
+      const currentOrder =
+        settings.characterOrder && settings.characterOrder.length > 0
+          ? [
+              ...settings.characterOrder.filter((id) => baseIds.includes(id)),
+              ...baseIds.filter((id) => !settings.characterOrder!.includes(id)),
+            ]
+          : filteredChars.map((c) => c.id).concat(
+              baseIds.filter((id) => !filteredChars.some((c) => c.id === id))
+            );
+      const fromIdx = currentOrder.indexOf(dragId);
+      const toIdx = currentOrder.indexOf(overId);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const [moved] = currentOrder.splice(fromIdx, 1);
+      currentOrder.splice(toIdx, 0, moved);
+      if (sortBy !== 'custom') setSortBy('custom');
+      updateSettings({ characterOrder: currentOrder });
+    },
+    [characters, settings.characterOrder, filteredChars, sortBy, updateSettings]
+  );
+
+  const handleMergeChar = useCallback(
+    (sourceId: string, targetId: string) => {
+      void mergeCharactersToFolder(sourceId, targetId);
+    },
+    [mergeCharactersToFolder]
+  );
+
+  const handleCompareSingle = useCallback(
+    (id: string) => {
+      jumpToHeightCompare([id]);
+    },
+    [jumpToHeightCompare]
+  );
+
+  const handleDeleteSingle = useCallback(
+    (id: string) => {
+      void trashCharacters([id]);
+    },
+    [trashCharacters]
+  );
 
   const PAGE_SIZE = 24;
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -926,6 +1044,9 @@ export const CollectionView: React.FC = () => {
               total={fandoms.length}
               count={characters.filter((c) => c.fandomId === fm.id).length}
               isHemat={isHemat}
+              jiggleMode={jiggleMode}
+              bindLiquidItem={bindLiquidItem}
+              onReorderFandom={handleReorderFandomById}
               onOpen={handleOpenFandom}
               onTogglePin={handleToggleFandomPin}
               onMove={moveFandomOrder}
@@ -1071,6 +1192,7 @@ export const CollectionView: React.FC = () => {
           onChange={(e) => setSortBy(e.target.value as SortMode)}
           className="min-h-[42px] px-3 rounded-xl glass-btn text-[#111318] dark:text-white text-xs font-bold"
         >
+          <option value="custom">Urutan saya</option>
           <option value="newest">Terbaru</option>
           <option value="name">Nama (A–Z)</option>
           <option value="rating">Rating tertinggi</option>
@@ -1255,11 +1377,16 @@ export const CollectionView: React.FC = () => {
                 selectMode={selectMode}
                 isHemat={isHemat}
                 intensity={intensity}
-                bindQuickPreview={bindQuickPreview}
-                consumeQuickPreview={consumeQuickPreview}
+                jiggleMode={jiggleMode}
+                isMergeTarget={hoveredMergeId === c.id}
+                bindLiquidItem={bindLiquidItem}
+                onReorderChar={handleReorderCharById}
+                onMergeChar={handleMergeChar}
                 onToggleSelect={toggleSelect}
                 onOpenChar={openCharacter}
-                onOpenRadial={openRadialMenu}
+                onEditChar={startEditCharacter}
+                onCompareChar={handleCompareSingle}
+                onDeleteChar={handleDeleteSingle}
                 onToggleFav={toggleFavorite}
               />
             );
@@ -1270,16 +1397,47 @@ export const CollectionView: React.FC = () => {
           {visibleChars.map((c) => {
             const fm = fandoms.find((f) => f.id === c.fandomId);
             const checked = selectedIds.includes(c.id);
+            const dragBind = bindLiquidItem({
+              item: {
+                kind: 'char',
+                id: c.id,
+                label: c.name,
+                accent: c.themeColor,
+                imageUrl: c.avatarUrl || c.fullBodyUrl || undefined,
+              },
+              contextMenu: {
+                title: c.name,
+                subtitle: fm?.name || 'Orisinal',
+                accent: c.themeColor,
+                isFavorite: c.isFavorite,
+                onOpen: () => openCharacter(c.id),
+                onEdit: () => startEditCharacter(c.id),
+                onToggleFavorite: () => toggleFavorite(c.id),
+                onCompare: () => handleCompareSingle(c.id),
+                onDelete: () => handleDeleteSingle(c.id),
+              },
+              onReorder: handleReorderCharById,
+              onMergeIntoFolder: handleMergeChar,
+              disabled: isHemat || selectMode,
+            });
             return (
               <div
                 key={c.id}
-                {...bindQuickPreview(c)}
+                data-liquid-kind="char"
+                data-liquid-id={c.id}
+                onPointerDown={dragBind.onPointerDown}
+                onPointerMove={dragBind.onPointerMove}
+                onPointerUp={dragBind.onPointerUp}
+                onPointerCancel={dragBind.onPointerCancel}
+                onContextMenu={dragBind.onContextMenu}
                 onClick={(e) => {
-                  if (consumeQuickPreview()) return;
+                  if (dragBind.consumeLiquidAction()) return;
                   if (selectMode) toggleSelect(c.id);
                   else openCharacter(c.id, e.currentTarget.getBoundingClientRect());
                 }}
-                className="flex items-center gap-4 py-3.5 hover:bg-[#EEF1F5]/50 dark:hover:bg-[#1E2129]/60 px-2 cursor-pointer transition-colors select-none kk-cv-auto"
+                className={`flex items-center gap-4 py-3.5 hover:bg-[#EEF1F5]/50 dark:hover:bg-[#1E2129]/60 px-2 cursor-pointer transition-colors select-none kk-cv-auto ${
+                  hoveredMergeId === c.id ? 'kk-merge-target rounded-xl' : ''
+                }`}
               >
                 {selectMode && (
                   <div className="text-[#0047FF]">
@@ -1322,34 +1480,68 @@ export const CollectionView: React.FC = () => {
             return (
               <div key={rowIdx} className="kk-cv-auto">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 px-2 items-end">
-                  {slice.map((c) => (
-                    <button
-                      key={c.id}
-                      {...bindQuickPreview(c)}
-                      onClick={(e) => {
-                        if (consumeQuickPreview()) return;
-                        openCharacter(c.id, e.currentTarget.getBoundingClientRect());
-                      }}
-                      className="group flex flex-col items-center select-none"
-                    >
-                      <div className="h-44 sm:h-56 w-full flex items-end justify-center">
-                        <CharImage
-                          src={c.fullBodyUrl || c.avatarUrl}
-                          alt={c.name}
-                          accent={c.themeColor}
-                          fit="contain"
-                          position="object-bottom"
-                          transparentBg
-                          lazy
-                          maxDim={420}
-                          className="h-full w-full transition-transform duration-300 group-hover:-translate-y-1"
-                        />
-                      </div>
-                      <span className="mt-1 text-xs font-display font-bold text-[#111318] dark:text-white truncate max-w-full">
-                        {c.name}
-                      </span>
-                    </button>
-                  ))}
+                  {slice.map((c) => {
+                    const fm = fandoms.find((f) => f.id === c.fandomId);
+                    const dragBind = bindLiquidItem({
+                      item: {
+                        kind: 'char',
+                        id: c.id,
+                        label: c.name,
+                        accent: c.themeColor,
+                        imageUrl: c.avatarUrl || c.fullBodyUrl || undefined,
+                      },
+                      contextMenu: {
+                        title: c.name,
+                        subtitle: fm?.name || 'Orisinal',
+                        accent: c.themeColor,
+                        isFavorite: c.isFavorite,
+                        onOpen: () => openCharacter(c.id),
+                        onEdit: () => startEditCharacter(c.id),
+                        onToggleFavorite: () => toggleFavorite(c.id),
+                        onCompare: () => handleCompareSingle(c.id),
+                        onDelete: () => handleDeleteSingle(c.id),
+                      },
+                      onReorder: handleReorderCharById,
+                      onMergeIntoFolder: handleMergeChar,
+                      disabled: isHemat || selectMode,
+                    });
+                    return (
+                      <button
+                        key={c.id}
+                        data-liquid-kind="char"
+                        data-liquid-id={c.id}
+                        onPointerDown={dragBind.onPointerDown}
+                        onPointerMove={dragBind.onPointerMove}
+                        onPointerUp={dragBind.onPointerUp}
+                        onPointerCancel={dragBind.onPointerCancel}
+                        onContextMenu={dragBind.onContextMenu}
+                        onClick={(e) => {
+                          if (dragBind.consumeLiquidAction()) return;
+                          openCharacter(c.id, e.currentTarget.getBoundingClientRect());
+                        }}
+                        className={`group flex flex-col items-center select-none rounded-xl ${
+                          jiggleMode && !isHemat ? 'kk-jiggle' : ''
+                        } ${hoveredMergeId === c.id ? 'kk-merge-target' : ''}`}
+                      >
+                        <div className="h-44 sm:h-56 w-full flex items-end justify-center">
+                          <CharImage
+                            src={c.fullBodyUrl || c.avatarUrl}
+                            alt={c.name}
+                            accent={c.themeColor}
+                            fit="contain"
+                            position="object-bottom"
+                            transparentBg
+                            lazy
+                            maxDim={420}
+                            className="h-full w-full transition-transform duration-300 group-hover:-translate-y-1"
+                          />
+                        </div>
+                        <span className="mt-1 text-xs font-display font-bold text-[#111318] dark:text-white truncate max-w-full">
+                          {c.name}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
                 <div className="h-2 bg-[#111318] dark:bg-white/80 mt-2" />
               </div>

@@ -231,6 +231,7 @@ export interface WidgetPreference {
 
 export type MotionIntensity = 'ramai' | 'normal' | 'hemat';
 export type MotionSpeed = 'cepat' | 'normal' | 'santai';
+export type CompareEasterEggId = 'egg_duck' | 'egg_fusion' | 'egg_vortex' | 'egg_whale';
 
 export interface AppSettings {
   themeMode: 'light' | 'dark' | 'system';
@@ -251,6 +252,11 @@ export interface AppSettings {
   widgetPreferences: WidgetPreference[];
   nodePositions: Record<string, { x: number; y: number }>;
   achievementsUnlockedAt: Record<string, string>;
+  dockSlots?: MenuId[];
+  homeShortcutOrder?: MenuId[];
+  characterOrder?: string[];
+  folderOrder?: string[];
+  compareEasterEggs?: CompareEasterEggId[];
 }
 
 export interface ExportPayload {
@@ -324,6 +330,9 @@ export const DEFAULT_MENU_ORDER: MenuId[] = [
   'pengaturan',
 ];
 
+export const DEFAULT_DOCK_SLOTS: MenuId[] = ['beranda', 'koleksi', 'tambah', 'tinggi'];
+export const DEFAULT_HOME_SHORTCUT_ORDER: MenuId[] = ['koleksi', 'tinggi', 'statistik', 'game', 'tier'];
+
 export const DEFAULT_SETTINGS: AppSettings = {
   themeMode: 'light',
   animationsEnabled: true,
@@ -350,4 +359,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ],
   nodePositions: {},
   achievementsUnlockedAt: {},
+  dockSlots: [...DEFAULT_DOCK_SLOTS],
+  homeShortcutOrder: [...DEFAULT_HOME_SHORTCUT_ORDER],
+  characterOrder: [],
+  folderOrder: [],
+  compareEasterEggs: [],
 };

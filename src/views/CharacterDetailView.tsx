@@ -23,6 +23,7 @@ import { uid } from '../lib/db';
 import { RELATION_META, type Character, type CharacterVersion, type MotionIntensity, type RelationshipLink } from '../types';
 import { CharImage, primeCharImageCache } from '../components/CharImage';
 import { Glass } from '../components/Glass';
+import { LiquidProgressTube } from '../components/LiquidEffects';
 import { Portal, useBodyScrollLock } from '../components/Portal';
 import { RadarChart } from '../components/RadarChart';
 import {
@@ -126,18 +127,12 @@ const DetailProfileTab = React.memo<{
                 )}
               </div>
               {cf.type === 'bar' ? (
-                <div className="h-2 bg-[#EEF1F5] dark:bg-[#1E2129] rounded-full overflow-hidden">
-                  <motion.div
-                    initial={isHemat ? false : { scaleX: 0 }}
-                    animate={{ scaleX: 1 }}
-                    transition={getIntensityTransition(intensity, SPRING_SNAP)}
-                    className="h-full rounded-full origin-left"
-                    style={{
-                      width: `${Math.min(100, (Number(cf.value) / (cf.max || 100)) * 100)}%`,
-                      backgroundColor: accent,
-                    }}
-                  />
-                </div>
+                <LiquidProgressTube
+                  value={Math.min(100, ((Number(cf.value) || 0) / (cf.max || 100)) * 100)}
+                  color={accent}
+                  heightClass="h-2.5"
+                  animated={!isHemat}
+                />
               ) : (
                 <div className="text-sm font-bold text-[#111318] dark:text-white">
                   {cf.value || '-'} {cf.unit || ''}
@@ -175,7 +170,7 @@ const DetailStatsTab = React.memo<{
     <div className="space-y-6">
       {character.stats.length >= 3 && <RadarChart axes={axes} series={series} />}
       <div className="space-y-3.5 max-w-xl">
-        {character.stats.map((s, idx) => (
+        {character.stats.map((s) => (
           <div key={s.id} className="space-y-1.5">
             <div className="flex justify-between text-sm">
               <span className="font-semibold text-[#111318]/80 dark:text-white/80">{s.label}</span>
@@ -183,19 +178,12 @@ const DetailStatsTab = React.memo<{
                 {s.value}
               </span>
             </div>
-            <div className="h-2.5 bg-[#EEF1F5] dark:bg-[#1E2129] rounded-full overflow-hidden">
-              <motion.div
-                initial={false}
-                animate={{ scaleX: Math.max(0, Math.min(1, s.value / 100)) }}
-                transition={
-                  isHemat
-                    ? { duration: 0.08 }
-                    : { ...SPRING_SNAP, delay: Math.min(5, idx) * 0.03 }
-                }
-                className="h-full w-full rounded-full origin-left"
-                style={{ backgroundColor: accent }}
-              />
-            </div>
+            <LiquidProgressTube
+              value={s.value}
+              color={accent}
+              heightClass="h-3"
+              animated={!isHemat}
+            />
           </div>
         ))}
       </div>
@@ -390,7 +378,11 @@ export const CharacterDetailView: React.FC = () => {
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [activeVersionId, setActiveVersionId] = useState<string | null>(null);
   const [sheetExpanded, setSheetExpanded] = useState(false);
-  const [sheetMoving, setSheetMoving] = useState(false);
+  const sheetPanelRef = useRef<HTMLDivElement>(null);
+  const sheetTransition = useMemo(
+    () => getIntensityTransition(intensity, SPRING_GLASS, speed),
+    [intensity, speed]
+  );
   const sheetScrollTopRef = useRef(0);
   const sheetScrollRafRef = useRef<number | null>(null);
   const heroStageRef = useRef<HTMLDivElement>(null);
@@ -539,6 +531,9 @@ export const CharacterDetailView: React.FC = () => {
     };
   }, [charOriginRect]);
 
+  const sheetHandleY = useMotionValue(0);
+  const sheetDynamicRadius = useTransform(sheetHandleY, [-80, 0, 140], [18, 26, 40]);
+
   if (!character) return null;
 
   const activeVersion =
@@ -657,9 +652,6 @@ export const CharacterDetailView: React.FC = () => {
     playSuccess();
     pushToast({ text: 'Catatan disimpan.', kind: 'success' });
   };
-
-  const sheetHandleY = useMotionValue(0);
-  const sheetDynamicRadius = useTransform(sheetHandleY, [-80, 0, 140], [18, 26, 40]);
 
   const handleDetailTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (zoomSrc || characters.length < 2 || e.touches.length !== 1) return;
@@ -1425,27 +1417,48 @@ export const CharacterDetailView: React.FC = () => {
         <div className="max-w-2xl">{InfoPanelContent}</div>
       </div>
 
-      {/* Mobile Heavy Liquid Glass Draggable Bottom Sheet — pure GPU y-transform, blur off while moving */}
+      {/* Mobile Heavy Liquid Glass Draggable Bottom Sheet — draggable up to FULL 100svh (Bug C11) */}
       <div
         ref={mobileSheetSwipeRef}
-        className="lg:hidden absolute inset-x-0 bottom-0 h-[88svh] z-30 pointer-events-none"
+        className="lg:hidden absolute inset-x-0 bottom-0 h-[100svh] z-30 pointer-events-none"
       >
         <motion.div
+          ref={sheetPanelRef}
           animate={{
-            y: sheetExpanded ? 0 : '32svh',
+            y: sheetExpanded ? 0 : '44svh',
           }}
-          transition={getIntensityTransition(intensity, SPRING_GLASS, speed)}
-          onAnimationStart={() => setSheetMoving(true)}
-          onAnimationComplete={() => setSheetMoving(false)}
-          data-moving={sheetMoving ? 'true' : undefined}
+          transition={sheetTransition}
+          onAnimationStart={() => {
+            const el = sheetPanelRef.current;
+            if (!el) return;
+            el.setAttribute('data-moving', 'true');
+            el.classList.add('will-change-transform');
+          }}
+          onAnimationComplete={() => {
+            const el = sheetPanelRef.current;
+            if (!el) return;
+            el.removeAttribute('data-moving');
+            el.classList.remove('will-change-transform');
+          }}
           style={{
-            borderTopLeftRadius: isHemat ? 24 : sheetDynamicRadius,
-            borderTopRightRadius: isHemat ? 24 : sheetDynamicRadius,
+            borderTopLeftRadius: isHemat ? 24 : sheetExpanded ? 0 : sheetDynamicRadius,
+            borderTopRightRadius: isHemat ? 24 : sheetExpanded ? 0 : sheetDynamicRadius,
           }}
-          className={`pointer-events-auto h-full w-full kk-glass-heavy kk-bg-blur flex flex-col overflow-hidden ${
-            sheetMoving ? 'will-change-transform' : ''
-          }`}
+          className="pointer-events-auto h-full w-full kk-glass-heavy kk-bg-blur flex flex-col overflow-hidden"
         >
+          {!sheetExpanded && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 400 18"
+              preserveAspectRatio="none"
+              className="w-full h-[12px] block pointer-events-none shrink-0"
+            >
+              <path
+                d="M0,12 C55,2 105,18 165,8 C225,-2 280,16 340,7 C370,3 388,6 400,10 L400,18 L0,18 Z"
+                className="fill-white/45 dark:fill-white/10"
+              />
+            </svg>
+          )}
           <motion.div
             drag={isHemat ? false : 'y'}
             dragConstraints={{ top: 0, bottom: 0 }}
@@ -1455,7 +1468,9 @@ export const CharacterDetailView: React.FC = () => {
               sheetHandleY.set(0);
               handleSheetDragEnd(ev, info);
             }}
-            className="py-2.5 flex flex-col items-center cursor-grab active:cursor-grabbing shrink-0 touch-none"
+            className={`py-2.5 flex flex-col items-center cursor-grab active:cursor-grabbing shrink-0 touch-none ${
+              sheetExpanded ? 'pt-[max(0.75rem,env(safe-area-inset-top))]' : ''
+            }`}
             onClick={() => {
               playPop();
               setSheetExpanded((v) => !v);
@@ -1463,13 +1478,13 @@ export const CharacterDetailView: React.FC = () => {
           >
             <div className="w-12 h-1.5 rounded-full bg-[#111318]/25 dark:bg-white/30" />
             <span className="text-[11px] font-semibold text-[#111318]/65 dark:text-white/65 mt-1">
-              {sheetExpanded ? 'Geser turun' : 'Tarik ke atas · Geser turun tutup'}
+              {sheetExpanded ? 'Ketuk / geser turun untuk perkecil' : 'Tarik ke atas layar penuh · Geser turun tutup'}
             </span>
           </motion.div>
           <div
             onScroll={handleSheetScroll}
             className={`flex-1 overflow-y-auto overscroll-contain px-5 ${
-              sheetExpanded ? 'pb-8' : 'pb-[calc(32svh+2rem)]'
+              sheetExpanded ? 'pb-[max(2rem,env(safe-area-inset-bottom))]' : 'pb-[calc(44svh+2rem)]'
             }`}
           >
             {InfoPanelContent}

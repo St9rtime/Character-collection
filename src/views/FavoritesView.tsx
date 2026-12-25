@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowDown, ArrowUp, GripVertical, Heart, Star } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useLiquidOS } from '../context/LiquidOSContext';
 import { CharImage } from '../components/CharImage';
 import { AnimatedTitle, EmptyStateIllustration, useMotionPrefs } from '../components/TactileUI';
 import { SPRING_BOUNCY, SPRING_LIQUID } from '../lib/motionPresets';
@@ -30,9 +31,13 @@ export const FavoritesView: React.FC = () => {
     searchOpen,
     openCharacter,
     openQuickPreview,
+    startEditCharacter,
+    jumpToHeightCompare,
+    trashCharacters,
     toggleFavorite,
     reorderFavorites,
   } = useApp();
+  const { jiggleMode, bindLiquidItem } = useLiquidOS();
   const { isHemat } = useMotionPrefs();
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const spotRef = useRef<HTMLDivElement>(null);
@@ -235,9 +240,37 @@ export const FavoritesView: React.FC = () => {
             <AnimatePresence initial={false}>
               {favs.map((c, idx) => {
                 const fm = fandoms.find((f) => f.id === c.fandomId);
+                const dragBind = bindLiquidItem({
+                  item: {
+                    kind: 'favorite',
+                    id: c.id,
+                    label: c.name,
+                    accent: c.themeColor,
+                    imageUrl: c.avatarUrl || c.fullBodyUrl,
+                  },
+                  contextMenu: {
+                    title: c.name,
+                    subtitle: fm?.name || 'Karakter Orisinal',
+                    accent: c.themeColor,
+                    isFavorite: true,
+                    onOpen: () => openCharacter(c.id),
+                    onEdit: () => startEditCharacter(c.id),
+                    onToggleFavorite: () => toggleFavorite(c.id),
+                    onCompare: () => jumpToHeightCompare([c.id]),
+                    onDelete: () => trashCharacters([c.id]),
+                  },
+                  onReorder: async (dragId, overId) => {
+                    const from = favs.findIndex((f) => f.id === dragId);
+                    const to = favs.findIndex((f) => f.id === overId);
+                    if (from >= 0 && to >= 0) await moveItem(from, to);
+                  },
+                  disabled: isHemat,
+                });
                 return (
                   <motion.div
                     key={c.id}
+                    data-liquid-kind="favorite"
+                    data-liquid-id={c.id}
                     exit={isHemat ? { opacity: 0 } : { opacity: 0, x: -24 }}
                     transition={SPRING_LIQUID}
                     draggable
@@ -250,9 +283,14 @@ export const FavoritesView: React.FC = () => {
                       if (dragIdx !== null) await moveItem(dragIdx, idx);
                       setDragIdx(null);
                     }}
+                    onPointerDown={dragBind.onPointerDown}
+                    onPointerMove={dragBind.onPointerMove}
+                    onPointerUp={dragBind.onPointerUp}
+                    onPointerCancel={dragBind.onPointerCancel}
+                    onContextMenu={dragBind.onContextMenu}
                     className={`flex items-center gap-3 py-3 px-2 transition-opacity ${
                       dragIdx === idx ? 'opacity-45' : ''
-                    }`}
+                    } ${jiggleMode && !isHemat ? 'kk-jiggle' : ''}`}
                   >
                     <div className="cursor-grab text-[#111318]/35 dark:text-white/35 hidden sm:block">
                       <GripVertical size={18} />
@@ -261,9 +299,8 @@ export const FavoritesView: React.FC = () => {
                       {idx + 1}
                     </div>
                     <button
-                      {...bindQuickPreview(c.id)}
                       onClick={(e) => {
-                        if (consumeQuickPreview()) return;
+                        if (dragBind.consumeLiquidAction()) return;
                         openCharacter(c.id, e.currentTarget.getBoundingClientRect());
                       }}
                       className="flex items-center gap-3.5 flex-1 min-w-0 text-left select-none"

@@ -61,9 +61,11 @@ export const RelationshipMapView: React.FC = () => {
         map[c.id] = saved;
       } else {
         const angle = (Math.PI * 2 * i) / n - Math.PI / 2;
+        const rx = Math.min(310, Math.max(170, n * 62));
+        const ry = Math.min(160, Math.max(105, n * 38));
         map[c.id] = {
-          x: W / 2 + Math.cos(angle) * Math.min(260, n * 65),
-          y: H / 2 + Math.sin(angle) * Math.min(165, n * 48),
+          x: Math.max(88, Math.min(W - 88, W / 2 + Math.cos(angle) * rx)),
+          y: Math.max(72, Math.min(H - 96, H / 2 + Math.sin(angle) * ry)),
         };
       }
     });
@@ -80,8 +82,8 @@ export const RelationshipMapView: React.FC = () => {
   );
 
   const clampPos = (x: number, y: number) => ({
-    x: Math.max(54, Math.min(W - 54, x)),
-    y: Math.max(54, Math.min(H - 54, y)),
+    x: Math.max(88, Math.min(W - 88, x)),
+    y: Math.max(72, Math.min(H - 96, y)),
   });
 
   const dragRafRef = useRef<number | null>(null);
@@ -179,17 +181,32 @@ export const RelationshipMapView: React.FC = () => {
             Seret karakter untuk mengatur jaring. Klik dua kali untuk membuka profil.
           </p>
         </div>
-        <motion.button
-          whileTap={isHemat ? undefined : { scale: 0.96 }}
-          onClick={() => {
-            setSourceId(characters[0]?.id || '');
-            setTargetId(characters[1]?.id || characters[0]?.id || '');
-            setModalOpen(true);
-          }}
-          className="group min-h-[42px] px-4 rounded-md bg-[#0047FF] hover:opacity-90 text-white text-sm font-bold flex items-center gap-1.5"
-        >
-          <Plus size={16} className="transition-transform duration-200 group-hover:rotate-45" /> Tambah relasi
-        </motion.button>
+        <div className="flex items-center gap-2">
+          {Object.keys(settings.nodePositions || {}).length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                playPop();
+                updateSettings({ nodePositions: {} });
+                pushToast({ text: 'Posisi node dirapikan otomatis.', kind: 'info' });
+              }}
+              className="min-h-[42px] px-3.5 rounded-md glass-btn text-xs font-bold text-[#111318] dark:text-white"
+            >
+              Rapikan
+            </button>
+          )}
+          <motion.button
+            whileTap={isHemat ? undefined : { scale: 0.96 }}
+            onClick={() => {
+              setSourceId(characters[0]?.id || '');
+              setTargetId(characters[1]?.id || characters[0]?.id || '');
+              setModalOpen(true);
+            }}
+            className="group min-h-[42px] px-4 rounded-md bg-[#0047FF] hover:opacity-90 text-white text-sm font-bold flex items-center gap-1.5"
+          >
+            <Plus size={16} className="transition-transform duration-200 group-hover:rotate-45" /> Tambah relasi
+          </motion.button>
+        </div>
       </div>
 
       {/* Filter bar */}
@@ -237,19 +254,20 @@ export const RelationshipMapView: React.FC = () => {
         onPointerUp={commitDrag}
         onPointerLeave={commitDrag}
         onPointerCancel={commitDrag}
-        className="relative w-full aspect-[860/480] min-h-[340px] rounded-lg bg-[#EEF1F5] dark:bg-[#1A1D24] border border-[#111318]/10 dark:border-white/10 overflow-hidden select-none touch-none overscroll-none"
+        className="relative isolate z-0 w-full aspect-[860/480] min-h-[340px] rounded-xl bg-[#EEF1F5] dark:bg-[#1A1D24] border border-[#111318]/10 dark:border-white/10 overflow-hidden select-none touch-none overscroll-none"
         style={{
           backgroundImage: 'radial-gradient(rgba(17,19,24,0.12) 1px, transparent 1px)',
           backgroundSize: '24px 24px',
         }}
       >
-        <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 w-full h-full pointer-events-none">
+        <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 w-full h-full pointer-events-none z-0">
           {visibleLinks.map((lnk, lIdx) => {
             const p1 = positions[lnk.sourceId];
             const p2 = positions[lnk.targetId];
             const meta = RELATION_META[lnk.type];
             const mx = (p1.x + p2.x) / 2;
-            const my = (p1.y + p2.y) / 2;
+            const my = (p1.y + p2.y) / 2 + (lIdx % 2 === 0 ? -8 : 10);
+            const pillW = Math.max(58, meta.label.length * 7.2 + 18);
             return (
               <g key={`${lnk.id}-${filterType}`}>
                 <motion.line
@@ -271,11 +289,11 @@ export const RelationshipMapView: React.FC = () => {
                   style={{ transformOrigin: `${mx}px ${my}px` }}
                 >
                   <rect
-                    x={mx - 44}
+                    x={mx - pillW / 2}
                     y={my - 11}
-                    width={88}
+                    width={pillW}
                     height={22}
-                    rx={4}
+                    rx={11}
                     fill={meta.color}
                   />
                   <text
@@ -325,7 +343,7 @@ export const RelationshipMapView: React.FC = () => {
                 transition: isDragging || isHemat ? 'none' : 'left 0.28s cubic-bezier(0.22,1,0.36,1), top 0.28s cubic-bezier(0.22,1,0.36,1)',
               }}
               className={`absolute flex flex-col items-center cursor-grab active:cursor-grabbing ${
-                isDragging ? 'z-30' : 'z-10'
+                isDragging ? 'z-20' : 'z-10'
               }`}
             >
               <motion.div

@@ -57,6 +57,7 @@ export const SettingsView: React.FC = () => {
     emptyTrash,
     deleteTemplate,
     importPayload,
+    resetLayoutDefaults,
     resetAllData,
     logActivity,
     pushToast,
@@ -757,12 +758,21 @@ export const SettingsView: React.FC = () => {
               />
             </label>
 
-            <div className="pt-4 border-t border-[#111318]/10 dark:border-white/10">
+            <div className="pt-4 border-t border-[#111318]/10 dark:border-white/10 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  resetLayoutDefaults();
+                }}
+                className="w-full min-h-[42px] rounded-xl glass-btn text-[#0047FF] dark:text-[#7BA4FF] text-xs font-bold flex items-center justify-center gap-2 hover:bg-[#0047FF]/10"
+              >
+                <RotateCcw size={14} /> Kembalikan tata letak menu &amp; pintasan default
+              </button>
               <button
                 onClick={() => {
                   resetAllData();
                 }}
-                className="w-full min-h-[42px] rounded-md bg-rose-500/12 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center justify-center gap-2 hover:bg-rose-500/20"
+                className="w-full min-h-[42px] rounded-xl bg-rose-500/12 text-rose-600 dark:text-rose-400 text-xs font-bold flex items-center justify-center gap-2 hover:bg-rose-500/20"
               >
                 <RotateCcw size={14} /> Reset ke 3 karakter contoh awal
               </button>

@@ -40,8 +40,8 @@ export const FpsOverlay: React.FC = () => {
       // ignore storage errors
     }
     return {
-      x: Math.max(12, window.innerWidth - 198),
-      y: window.innerWidth < 1024 ? 64 : 12,
+      x: window.innerWidth < 1024 ? 12 : Math.max(12, window.innerWidth - 198),
+      y: window.innerWidth < 1024 ? Math.max(72, window.innerHeight - 138) : 12,
     };
   });
 

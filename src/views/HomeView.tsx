@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useScroll, useTransform, type PanInfo } from 'motion/react';
+import { motion, type PanInfo } from 'motion/react';
 import {
   BarChart3,
   ChevronDown,
@@ -13,20 +13,18 @@ import {
   Star,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useLiquidOS } from '../context/LiquidOSContext';
+import { DEFAULT_HOME_SHORTCUT_ORDER, type MenuId } from '../types';
 import { shadeHex } from '../lib/imageUtils';
 import { CharImage } from '../components/CharImage';
 import {
   AnimatedCounter,
   AnimatedTitle,
   SafePressButton,
-  ScrollReveal,
   useMotionPrefs,
 } from '../components/TactileUI';
 import { SPRING_BOUNCY, SPRING_SNAP } from '../lib/motionPresets';
-import { playClick, playPop, playRefresh, playSheetOpen } from '../lib/sound';
-import { useVisibleAnimation } from '../lib/frameLoop';
-import { useLongPressBinder } from '../lib/useLongPress';
-import { scrollContainerRef } from '../lib/scrollContainer';
+import { playClick, playPop, playRefresh } from '../lib/sound';
 
 export const HomeView: React.FC = () => {
   const {
@@ -35,39 +33,25 @@ export const HomeView: React.FC = () => {
     activities,
     huntList,
     settings,
-    selectedCharId,
-    quickPreviewCharId,
-    searchOpen,
+    updateSettings,
     openCharacter,
-    openQuickPreview,
+    startEditCharacter,
+    toggleFavorite,
+    trashCharacters,
+    mergeCharactersToFolder,
     setActiveMenu,
     setSelectedFandomId,
     jumpToHeightCompare,
   } = useApp();
+  const { jiggleMode, hoveredMergeId, bindLiquidItem } = useLiquidOS();
   const { isHemat } = useMotionPrefs();
-  const { bind: bindQuickPreview, consumeTriggered: consumeQuickPreview } = useLongPressBinder<string>(
-    (id) => {
-      playSheetOpen();
-      openQuickPreview(id);
-    },
-    { delay: 420 }
-  );
   const [shuffleCount, setShuffleCount] = useState(0);
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
   const heroSectionRef = useRef<HTMLElement>(null);
   const heroArtRef = useRef<HTMLDivElement>(null);
   const heroOrbRef = useRef<HTMLDivElement>(null);
-  const heroActive = useVisibleAnimation(heroSectionRef);
   const parallaxRafRef = useRef<number | null>(null);
   const pendingParallaxRef = useRef<{ x: number; y: number } | null>(null);
-  const { scrollYProgress: heroScroll } = useScroll({
-    target: heroSectionRef,
-    container: scrollContainerRef,
-    offset: ['start start', 'end start'],
-  });
-  const heroScrollY = useTransform(heroScroll, [0, 1], [0, isHemat ? 0 : 28]);
-  const heroScrollScale = 1;
-  const heroOrbScrollY = useTransform(heroScroll, [0, 1], [0, isHemat ? 0 : -20]);
 
   useEffect(() => {
     return () => {
@@ -88,10 +72,10 @@ export const HomeView: React.FC = () => {
       const dx = (p.x - rect.left) / Math.max(1, rect.width) - 0.5;
       const dy = (p.y - rect.top) / Math.max(1, rect.height) - 0.5;
       if (heroOrbRef.current) {
-        heroOrbRef.current.style.transform = `translate3d(${dx * -22}px, ${dy * -18}px, 0)`;
+        heroOrbRef.current.style.transform = `translate3d(${dx * -18}px, ${dy * -14}px, 0)`;
       }
       if (heroArtRef.current) {
-        heroArtRef.current.style.transform = `translate3d(${dx * 8}px, ${dy * 5}px, 0)`;
+        heroArtRef.current.style.transform = `translate3d(${dx * 6}px, ${dy * 4}px, 0)`;
       }
     });
   };
@@ -178,10 +162,52 @@ export const HomeView: React.FC = () => {
     .filter((w) => w.visible);
 
   const activeHunt = huntList.filter((h) => !h.found).slice(0, 4);
-  const canBreathe = !isHemat && heroActive && !selectedCharId && !quickPreviewCharId && !searchOpen;
+
+  const shortcutMeta: Record<MenuId, { label: string; desc: string; icon: React.ComponentType<{ size?: number; className?: string }>; onClick: () => void }> = useMemo(
+    () => ({
+      koleksi: { label: 'Koleksi', desc: 'Portal universe', icon: Heart, onClick: () => { setSelectedFandomId(null); setActiveMenu('koleksi'); } },
+      tinggi: { label: 'Banding Tinggi', desc: 'Studio ukur', icon: Ruler, onClick: () => setActiveMenu('tinggi') },
+      statistik: { label: 'Banding Statistik', desc: 'Grafik radar', icon: BarChart3, onClick: () => setActiveMenu('statistik') },
+      game: { label: 'Game', desc: 'Siluet, kuis, gacha', icon: Gamepad2, onClick: () => setActiveMenu('game') },
+      tier: { label: 'Tier List', desc: 'Peringkat S–D', icon: Layers, onClick: () => setActiveMenu('tier') },
+      beranda: { label: 'Beranda', desc: 'Ringkasan', icon: Heart, onClick: () => setActiveMenu('beranda') },
+      tambah: { label: 'Tambah', desc: 'Karakter baru', icon: Plus, onClick: () => setActiveMenu('tambah') },
+      favorit: { label: 'Favorit', desc: 'Sorotan utama', icon: Star, onClick: () => setActiveMenu('favorit') },
+      folder: { label: 'Folder', desc: 'Arsip 3D', icon: Layers, onClick: () => setActiveMenu('folder') },
+      hubungan: { label: 'Relasi', desc: 'Peta hubungan', icon: Heart, onClick: () => setActiveMenu('hubungan') },
+      galeri: { label: 'Galeri', desc: 'Semua foto', icon: Heart, onClick: () => setActiveMenu('galeri') },
+      linimasa: { label: 'Linimasa', desc: 'Riwayat', icon: Heart, onClick: () => setActiveMenu('linimasa') },
+      pencapaian: { label: 'Lencana', desc: 'Pencapaian', icon: Star, onClick: () => setActiveMenu('pencapaian') },
+      buruan: { label: 'Buruan', desc: 'Target cari', icon: Crosshair, onClick: () => setActiveMenu('buruan') },
+      pengaturan: { label: 'Atur', desc: 'Pengaturan', icon: Layers, onClick: () => setActiveMenu('pengaturan') },
+    }),
+    [setActiveMenu, setSelectedFandomId]
+  );
+
+  const shortcutIds = useMemo<MenuId[]>(
+    () =>
+      settings.homeShortcutOrder?.length
+        ? settings.homeShortcutOrder
+        : DEFAULT_HOME_SHORTCUT_ORDER,
+    [settings.homeShortcutOrder]
+  );
+
+  const reorderShortcuts = useCallback(
+    (dragId: string, overId: string) => {
+      if (dragId === overId) return;
+      const list = [...shortcutIds];
+      const from = list.indexOf(dragId as MenuId);
+      const to = list.indexOf(overId as MenuId);
+      if (from < 0 || to < 0) return;
+      const [moved] = list.splice(from, 1);
+      list.splice(to, 0, moved);
+      updateSettings({ homeShortcutOrder: list });
+    },
+    [shortcutIds, updateSettings]
+  );
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
       {/* Top Masthead */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <AnimatedTitle text="Beranda" />
@@ -239,75 +265,75 @@ export const HomeView: React.FC = () => {
                   <span>Tarik untuk mengacak karakter hari ini</span>
                 </motion.div>
               )}
-              <AnimatePresence mode="wait">
-                <motion.section
-                  ref={heroSectionRef}
-                  key={featured.id}
-                  initial={isHemat ? false : { opacity: 0.82, scale: 0.985 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={isHemat ? undefined : { opacity: 0.75, scale: 0.985 }}
-                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                  onPointerMove={handleHeroParallax}
-                  onPointerLeave={resetHeroParallax}
-                  className="grid grid-cols-1 md:grid-cols-12 items-stretch rounded-lg overflow-hidden bg-[#EEF1F5] dark:bg-[#1E2129]"
-                >
-                  {/* Left color-block artwork */}
-                  <button
-                    {...bindQuickPreview(featured.id)}
-                    onClick={(e) => {
-                      if (consumeQuickPreview()) return;
-                      playClick();
-                      openCharacter(featured.id, e.currentTarget.getBoundingClientRect());
-                    }}
-                    className="md:col-span-5 relative min-h-[290px] md:min-h-[380px] flex items-end justify-center overflow-hidden p-5 pb-0 group text-left select-none"
-                    style={{
-                      backgroundColor: featured.themeColor,
-                      backgroundImage: `linear-gradient(165deg, ${featured.themeColor} 0%, ${shadeHex(featured.themeColor, -14)} 100%)`,
-                    }}
-                  >
-                    <motion.div
-                      style={{ y: heroOrbScrollY }}
-                      className="pointer-events-none absolute -top-16 -left-16 w-56 h-56"
+              <section
+                ref={heroSectionRef}
+                key={featured.id}
+                onPointerMove={handleHeroParallax}
+                onPointerLeave={resetHeroParallax}
+                className="grid grid-cols-1 md:grid-cols-12 items-stretch rounded-2xl overflow-hidden kk-glass-card-lite shadow-md"
+              >
+                {/* Left color-block artwork */}
+                {(() => {
+                  const heroBind = bindLiquidItem({
+                    item: {
+                      kind: 'char',
+                      id: featured.id,
+                      label: featured.name,
+                      accent: featured.themeColor,
+                      imageUrl: featured.avatarUrl || featured.fullBodyUrl,
+                    },
+                    contextMenu: {
+                      title: featured.name,
+                      subtitle: featured.nickname || fm?.name || 'Karakter Orisinal',
+                      accent: featured.themeColor,
+                      isFavorite: featured.isFavorite,
+                      onOpen: () => openCharacter(featured.id),
+                      onEdit: () => startEditCharacter(featured.id),
+                      onToggleFavorite: () => toggleFavorite(featured.id),
+                      onCompare: () => jumpToHeightCompare([featured.id]),
+                      onDelete: () => trashCharacters([featured.id]),
+                    },
+                    disabled: isHemat,
+                  });
+                  return (
+                    <button
+                      onPointerDown={heroBind.onPointerDown}
+                      onPointerMove={heroBind.onPointerMove}
+                      onPointerUp={heroBind.onPointerUp}
+                      onPointerCancel={heroBind.onPointerCancel}
+                      onContextMenu={heroBind.onContextMenu}
+                      onClick={(e) => {
+                        if (heroBind.consumeLiquidAction()) return;
+                        playClick();
+                        openCharacter(featured.id, e.currentTarget.getBoundingClientRect());
+                      }}
+                      className="md:col-span-5 relative min-h-[270px] md:min-h-[360px] flex items-end justify-center overflow-hidden p-5 pb-0 group text-left select-none"
+                      style={{
+                        backgroundColor: featured.themeColor,
+                        backgroundImage: `linear-gradient(165deg, ${featured.themeColor} 0%, ${shadeHex(featured.themeColor, -14)} 100%)`,
+                      }}
                     >
                       <div
                         ref={heroOrbRef}
-                        className="w-full h-full rounded-full bg-white/15 transition-transform duration-300 ease-out"
+                        className="pointer-events-none absolute -top-16 -left-16 w-56 h-56 rounded-full bg-white/15 transition-transform duration-300 ease-out"
                       />
-                    </motion.div>
-                    <motion.div
-                      style={{ y: heroScrollY, scale: heroScrollScale }}
-                      className="h-[280px] md:h-[360px] w-full relative z-10 origin-bottom will-change-transform"
-                    >
                       <div
                         ref={heroArtRef}
-                        className="h-full w-full transition-transform duration-300 ease-out"
+                        className="h-[260px] md:h-[340px] w-full relative z-10 origin-bottom transition-transform duration-300 ease-out"
                       >
-                        <motion.div
-                          className="h-full w-full origin-bottom"
-                          animate={
-                            canBreathe
-                              ? { y: [0, -5, 0], scaleY: [1, 1.015, 1] }
-                              : { y: 0, scaleY: 1 }
-                          }
-                          transition={
-                            canBreathe
-                              ? { duration: 3.8, repeat: Infinity, ease: 'easeInOut' }
-                              : { duration: 0.15 }
-                          }
-                        >
-                          <CharImage
-                            src={featured.fullBodyUrl || featured.avatarUrl}
-                            alt={featured.name}
-                            accent={featured.themeColor}
-                            fit="contain"
-                            position="object-bottom"
-                            transparentBg
-                            className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
-                          />
-                        </motion.div>
+                        <CharImage
+                          src={featured.fullBodyUrl || featured.avatarUrl}
+                          alt={featured.name}
+                          accent={featured.themeColor}
+                          fit="contain"
+                          position="object-bottom"
+                          transparentBg
+                          className="h-full w-full transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
                       </div>
-                    </motion.div>
-                  </button>
+                    </button>
+                  );
+                })()}
 
                   {/* Right editorial cover headline */}
                   <div className="md:col-span-7 p-6 sm:p-9 lg:p-11 flex flex-col justify-between gap-6">
@@ -357,8 +383,7 @@ export const HomeView: React.FC = () => {
                       </span>
                     </div>
                   </div>
-                </motion.section>
-              </AnimatePresence>
+                </section>
             </div>
           );
         }
@@ -371,67 +396,93 @@ export const HomeView: React.FC = () => {
             { label: 'Target buruan', raw: huntList.filter((h) => !h.found).length, suffix: '', sub: 'Belum ditemukan' },
           ];
           return (
-            <ScrollReveal key={w.id} direction="up">
-              <section className="grid grid-cols-2 lg:grid-cols-4 gap-6 py-6 border-y border-[#111318]/12 dark:border-white/12">
-                {stats.map((s) => (
-                  <div key={s.label} className="space-y-1">
-                    <div className="font-display font-extrabold text-3xl sm:text-4xl text-[#111318] dark:text-white tabular-nums leading-none">
-                      {s.isDash ? (
-                        '-'
-                      ) : (
-                        <AnimatedCounter
-                          value={s.raw}
-                          suffix={s.suffix}
-                          skip={isHemat}
-                          onceKey={`home-stat-${s.label}`}
-                          animateFromZero
-                        />
-                      )}
-                    </div>
-                    <div className="text-sm font-semibold text-[#111318]/80 dark:text-white/80">
-                      {s.label}
-                    </div>
-                    <div className="text-xs text-[#111318]/50 dark:text-white/50">
-                      {s.sub}
-                    </div>
+            <section key={w.id} className="grid grid-cols-2 lg:grid-cols-4 gap-6 py-6 border-y border-[#111318]/12 dark:border-white/12">
+              {stats.map((s) => (
+                <div key={s.label} className="space-y-1">
+                  <div className="font-display font-extrabold text-3xl sm:text-4xl text-[#111318] dark:text-white tabular-nums leading-none">
+                    {s.isDash ? (
+                      '-'
+                    ) : (
+                      <AnimatedCounter
+                        value={s.raw}
+                        suffix={s.suffix}
+                        skip={isHemat}
+                        onceKey={`home-stat-${s.label}`}
+                        animateFromZero
+                      />
+                    )}
                   </div>
-                ))}
-              </section>
-            </ScrollReveal>
+                  <div className="text-sm font-semibold text-[#111318]/80 dark:text-white/80">
+                    {s.label}
+                  </div>
+                  <div className="text-xs text-[#111318]/50 dark:text-white/50">
+                    {s.sub}
+                  </div>
+                </div>
+              ))}
+            </section>
           );
         }
 
         if (w.id === 'pintasan') {
-          const shortcuts = [
-            { label: 'Koleksi', desc: 'Portal universe', icon: Heart, onClick: () => { setSelectedFandomId(null); setActiveMenu('koleksi'); } },
-            { label: 'Banding Tinggi', desc: 'Studio ukur', icon: Ruler, onClick: () => setActiveMenu('tinggi') },
-            { label: 'Banding Statistik', desc: 'Grafik radar', icon: BarChart3, onClick: () => setActiveMenu('statistik') },
-            { label: 'Game', desc: 'Siluet, kuis, gacha', icon: Gamepad2, onClick: () => setActiveMenu('game') },
-            { label: 'Tier List', desc: 'Peringkat S–D', icon: Layers, onClick: () => setActiveMenu('tier') },
-          ];
           return (
             <section key={w.id} className="space-y-3">
-              <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
-                Pintasan
-              </h2>
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
+                  Pintasan
+                </h2>
+                <span className="text-[11px] font-medium text-[#111318]/50 dark:text-white/50">
+                  Tahan &amp; geser untuk urutkan
+                </span>
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-                {shortcuts.map((sc, idx) => {
+                {shortcutIds.map((scId) => {
+                  const sc = shortcutMeta[scId];
+                  if (!sc) return null;
                   const Icon = sc.icon;
+                  const dragBind = bindLiquidItem({
+                    item: {
+                      kind: 'shortcut',
+                      id: scId,
+                      label: sc.label,
+                      accent: '#0047FF',
+                      menuId: scId,
+                    },
+                    contextMenu: {
+                      title: sc.label,
+                      subtitle: sc.desc,
+                      accent: '#0047FF',
+                      onOpen: sc.onClick,
+                    },
+                    onReorder: reorderShortcuts,
+                    disabled: isHemat,
+                  });
                   return (
-                    <ScrollReveal key={sc.label} direction="up" delay={Math.min(8, idx) * 0.04}>
+                    <div
+                      key={scId}
+                      data-liquid-kind="shortcut"
+                      data-liquid-id={scId}
+                      className={jiggleMode && !isHemat ? 'kk-jiggle' : ''}
+                    >
                       <SafePressButton
                         pressScale={0.97}
+                        onPointerDown={dragBind.onPointerDown}
+                        onPointerMove={dragBind.onPointerMove}
+                        onPointerUp={dragBind.onPointerUp}
+                        onPointerCancel={dragBind.onPointerCancel}
+                        onContextMenu={dragBind.onContextMenu}
                         onClick={() => {
+                          if (dragBind.consumeLiquidAction()) return;
                           playClick();
                           sc.onClick();
                         }}
-                        className="w-full h-full p-4 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] text-left hover:bg-[#0047FF] hover:text-white dark:hover:bg-[#0047FF] transition-colors group"
+                        className="w-full h-full p-4 rounded-xl kk-glass-card-lite text-left hover:bg-[#0047FF] hover:text-white dark:hover:bg-[#0047FF] transition-colors group"
                       >
-                        <Icon size={18} className="mb-3 text-[#0047FF] dark:text-[#5B8CFF] group-hover:text-white" />
+                        <Icon size={18} className="mb-3 text-[#0047FF] dark:text-[#7BA4FF] group-hover:text-white" />
                         <div className="font-display font-bold text-sm">{sc.label}</div>
                         <div className="text-xs opacity-65 mt-0.5">{sc.desc}</div>
                       </SafePressButton>
-                    </ScrollReveal>
+                    </div>
                   );
                 })}
               </div>
@@ -457,21 +508,55 @@ export const HomeView: React.FC = () => {
                 </button>
               </div>
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-                {newest.map((c, idx) => {
+                {newest.map((c) => {
                   const fm = fandoms.find((f) => f.id === c.fandomId);
+                  const isMergeHover = hoveredMergeId === c.id;
+                  const dragBind = bindLiquidItem({
+                    item: {
+                      kind: 'char',
+                      id: c.id,
+                      label: c.name,
+                      accent: c.themeColor,
+                      imageUrl: c.avatarUrl || c.fullBodyUrl,
+                    },
+                    contextMenu: {
+                      title: c.name,
+                      subtitle: fm?.name || 'Karakter Orisinal',
+                      accent: c.themeColor,
+                      isFavorite: c.isFavorite,
+                      onOpen: () => openCharacter(c.id),
+                      onEdit: () => startEditCharacter(c.id),
+                      onToggleFavorite: () => toggleFavorite(c.id),
+                      onCompare: () => jumpToHeightCompare([c.id]),
+                      onDelete: () => trashCharacters([c.id]),
+                    },
+                    onMergeIntoFolder: mergeCharactersToFolder,
+                    disabled: isHemat,
+                  });
                   return (
-                    <ScrollReveal key={c.id} direction="up" delay={Math.min(8, idx) * 0.04}>
+                    <div
+                      key={c.id}
+                      data-liquid-kind="char"
+                      data-liquid-id={c.id}
+                      className={`rounded-xl transition-transform duration-150 ${
+                        isMergeHover ? 'kk-merge-target' : ''
+                      } ${jiggleMode && !isHemat ? 'kk-jiggle' : ''}`}
+                    >
                       <SafePressButton
                         pressScale={0.97}
-                        {...bindQuickPreview(c.id)}
+                        onPointerDown={dragBind.onPointerDown}
+                        onPointerMove={dragBind.onPointerMove}
+                        onPointerUp={dragBind.onPointerUp}
+                        onPointerCancel={dragBind.onPointerCancel}
+                        onContextMenu={dragBind.onContextMenu}
                         onClick={(e) => {
-                          if (consumeQuickPreview()) return;
+                          if (dragBind.consumeLiquidAction()) return;
                           openCharacter(c.id, e.currentTarget.getBoundingClientRect());
                         }}
                         className="w-full group text-left space-y-2.5 select-none block"
                       >
                         <div
-                          className="aspect-[3/4] w-full rounded-lg flex items-end justify-center pt-4 overflow-hidden"
+                          className="aspect-[3/4] w-full rounded-xl flex items-end justify-center pt-4 overflow-hidden shadow-sm"
                           style={{ backgroundColor: c.themeColor }}
                         >
                           <CharImage
@@ -492,11 +577,11 @@ export const HomeView: React.FC = () => {
                           </div>
                           <div className="text-xs text-[#111318]/55 dark:text-white/55 truncate tabular-nums">
                             {fm?.name || 'Karakter Orisinal'}
-                            {c.heightCm ? `  ${c.heightCm} cm` : ''}
+                            {c.heightCm ? ` · ${c.heightCm} cm` : ''}
                           </div>
                         </div>
                       </SafePressButton>
-                    </ScrollReveal>
+                    </div>
                   );
                 })}
               </div>
@@ -506,42 +591,40 @@ export const HomeView: React.FC = () => {
 
         if (w.id === 'buruan') {
           return (
-            <ScrollReveal key={w.id} direction="up" delay={0.04}>
-              <section className="pt-6 border-t border-[#111318]/10 dark:border-white/10 space-y-3">
-                <div className="flex items-baseline justify-between">
-                  <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
-                    Daftar buruan aktif
-                  </h2>
-                  <button
-                    onClick={() => setActiveMenu('buruan')}
-                    className="text-sm font-bold text-[#FF6B1A] hover:underline"
-                  >
-                    Kelola
-                  </button>
-                </div>
-                {activeHunt.length === 0 ? (
-                  <p className="text-sm text-[#111318]/55 dark:text-white/55">
-                    Semua target buruan sudah ditemukan.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[#111318]/8 dark:divide-white/8">
-                    {activeHunt.map((h) => (
-                      <div key={h.id} className="py-3 flex items-center gap-3">
-                        <Crosshair size={16} className="text-[#FF6B1A] shrink-0" />
-                        <div className="min-w-0 flex-1">
-                          <div className="font-semibold text-sm text-[#111318] dark:text-white truncate">
-                            {h.name}
-                          </div>
-                          <div className="text-xs text-[#111318]/55 dark:text-white/55 truncate">
-                            {h.source || 'Belum ada sumber'} — prioritas {h.priority}
-                          </div>
+            <section key={w.id} className="pt-6 border-t border-[#111318]/10 dark:border-white/10 space-y-3">
+              <div className="flex items-baseline justify-between">
+                <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
+                  Daftar buruan aktif
+                </h2>
+                <button
+                  onClick={() => setActiveMenu('buruan')}
+                  className="text-sm font-bold text-[#FF6B1A] hover:underline"
+                >
+                  Kelola
+                </button>
+              </div>
+              {activeHunt.length === 0 ? (
+                <p className="text-sm text-[#111318]/55 dark:text-white/55">
+                  Semua target buruan sudah ditemukan.
+                </p>
+              ) : (
+                <div className="divide-y divide-[#111318]/8 dark:divide-white/8">
+                  {activeHunt.map((h) => (
+                    <div key={h.id} className="py-3 flex items-center gap-3">
+                      <Crosshair size={16} className="text-[#FF6B1A] shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-sm text-[#111318] dark:text-white truncate">
+                          {h.name}
+                        </div>
+                        <div className="text-xs text-[#111318]/55 dark:text-white/55 truncate">
+                          {h.source || 'Belum ada sumber'} — prioritas {h.priority}
                         </div>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </ScrollReveal>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           );
         }
 
@@ -562,45 +645,43 @@ export const HomeView: React.FC = () => {
             }
           }
           return (
-            <ScrollReveal key={w.id} direction="up" delay={0.05}>
-              <section className="pt-6 border-t border-[#111318]/10 dark:border-white/10 space-y-3">
-                <div className="flex items-baseline justify-between">
-                  <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
-                    Aktivitas terakhir
-                  </h2>
-                  <button
-                    onClick={() => setActiveMenu('linimasa')}
-                    className="text-sm font-bold text-[#0047FF] dark:text-[#5B8CFF] hover:underline"
-                  >
-                    Buka linimasa
-                  </button>
-                </div>
-                <div className="divide-y divide-[#111318]/8 dark:divide-white/8">
-                  {groupedActs.map(({ act, count }) => (
-                    <div key={act.id} className="py-2.5 flex items-center justify-between gap-4 text-sm">
-                      <button
-                        disabled={!act.characterId}
-                        onClick={() => act.characterId && openCharacter(act.characterId)}
-                        className="text-left text-[#111318]/85 dark:text-white/85 hover:underline disabled:no-underline truncate flex items-center gap-2"
-                      >
-                        <span className="truncate">{act.text}</span>
-                        {count > 1 && (
-                          <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318]/70 dark:text-white/70 shrink-0 tabular-nums">
-                            ×{count}
-                          </span>
-                        )}
-                      </button>
-                      <span className="text-xs text-[#111318]/45 dark:text-white/45 whitespace-nowrap shrink-0 tabular-nums">
-                        {new Date(act.createdAt).toLocaleDateString('id-ID', {
-                          day: 'numeric',
-                          month: 'short',
-                        })}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </ScrollReveal>
+            <section key={w.id} className="pt-6 border-t border-[#111318]/10 dark:border-white/10 space-y-3">
+              <div className="flex items-baseline justify-between">
+                <h2 className="font-display font-bold text-xl text-[#111318] dark:text-white">
+                  Aktivitas terakhir
+                </h2>
+                <button
+                  onClick={() => setActiveMenu('linimasa')}
+                  className="text-sm font-bold text-[#0047FF] dark:text-[#5B8CFF] hover:underline"
+                >
+                  Buka linimasa
+                </button>
+              </div>
+              <div className="divide-y divide-[#111318]/8 dark:divide-white/8">
+                {groupedActs.map(({ act, count }) => (
+                  <div key={act.id} className="py-2.5 flex items-center justify-between gap-4 text-sm">
+                    <button
+                      disabled={!act.characterId}
+                      onClick={() => act.characterId && openCharacter(act.characterId)}
+                      className="text-left text-[#111318]/85 dark:text-white/85 hover:underline disabled:no-underline truncate flex items-center gap-2"
+                    >
+                      <span className="truncate">{act.text}</span>
+                      {count > 1 && (
+                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-[#EEF1F5] dark:bg-[#1E2129] text-[#111318]/70 dark:text-white/70 shrink-0 tabular-nums">
+                          ×{count}
+                        </span>
+                      )}
+                    </button>
+                    <span className="text-xs text-[#111318]/45 dark:text-white/45 whitespace-nowrap shrink-0 tabular-nums">
+                      {new Date(act.createdAt).toLocaleDateString('id-ID', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
           );
         }
 

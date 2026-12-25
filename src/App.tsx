@@ -6,12 +6,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext';
+import { LiquidOSProvider } from './context/LiquidOSContext';
 import { AppShell } from './components/AppShell';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { LiquidGlassFilters } from './components/LiquidGlassFilters';
+import { LiquidWaterCanvas } from './components/LiquidWaterCanvas';
 import { SharedCharFlight } from './components/SharedCharFlight';
 import { ThemeWashOverlay } from './components/ThemeWashOverlay';
 import { QuickPreviewModal } from './components/QuickPreviewModal';
+import { CompareLoadingOverlay } from './components/CompareLoadingOverlay';
 import { CharacterDetailView } from './views/CharacterDetailView';
 import { HomeView } from './views/HomeView';
 import { CollectionView } from './views/CollectionView';
@@ -115,11 +118,9 @@ const MainRouter: React.FC = () => {
     fandoms,
   } = useApp();
   const [visitedMenus, setVisitedMenus] = useState<MenuId[]>(() => [activeMenu]);
-  const [exitingMenu, setExitingMenu] = useState<{ id: MenuId; dir: 1 | -1; key: number } | null>(null);
   const [menuSlideSeq, setMenuSlideSeq] = useState<Partial<Record<MenuId, number>>>({});
   const slideSeqCounterRef = useRef(0);
   const prevMenuRef = useRef<MenuId>(activeMenu);
-  const exitTimerRef = useRef<number | null>(null);
   const preloadedUrlsRef = useRef(new Set<string>());
 
   const isHemat = !settings.animationsEnabled || settings.motionIntensity === 'hemat';
@@ -133,31 +134,14 @@ const MainRouter: React.FC = () => {
     const prev = prevMenuRef.current;
     if (prev !== activeMenu) {
       prevMenuRef.current = activeMenu;
-      const { navDirection: dir, isHemat: hemat, vtActive: vt, speedFactor: sf } = motionStateRef.current;
-      if (exitTimerRef.current) {
-        window.clearTimeout(exitTimerRef.current);
-        exitTimerRef.current = null;
-      }
+      const { isHemat: hemat, vtActive: vt } = motionStateRef.current;
       if (!hemat && !vt) {
         slideSeqCounterRef.current += 1;
         const seq = slideSeqCounterRef.current;
-        setExitingMenu({ id: prev, dir, key: Date.now() });
         setMenuSlideSeq((m) => ({ ...m, [activeMenu]: seq }));
-        exitTimerRef.current = window.setTimeout(() => {
-          setExitingMenu(null);
-          exitTimerRef.current = null;
-        }, Math.round(115 * sf));
-      } else {
-        setExitingMenu(null);
       }
     }
   }, [activeMenu]);
-
-  useEffect(() => {
-    return () => {
-      if (exitTimerRef.current) window.clearTimeout(exitTimerRef.current);
-    };
-  }, []);
 
   // Warm image/cutout caches for all characters and universe covers during idle time
   useEffect(() => {
@@ -219,22 +203,15 @@ const MainRouter: React.FC = () => {
       <LiquidGlassFilters />
       <AppShell>
         <div
-          className="relative w-full max-w-full overflow-x-hidden"
+          className="relative w-full max-w-full overflow-x-clip"
           style={vtActive && !isHemat ? ({ viewTransitionName: 'kk-page' } as React.CSSProperties) : undefined}
         >
           {visitedMenus.map((menuId) => {
             const isActive = menuId === activeMenu;
-            const isExiting = !isHemat && exitingMenu?.id === menuId && !isActive;
-            const wrapperClass = isActive
-              ? 'relative z-10 block w-full'
-              : isExiting
-                ? 'block w-full absolute inset-x-0 top-0 z-0 pointer-events-none'
-                : 'hidden';
-
             return (
               <div
                 key={menuId}
-                className={wrapperClass}
+                className={isActive ? 'relative z-10 block w-full' : 'hidden'}
                 aria-hidden={!isActive}
               >
                 {isActive ? (
@@ -246,16 +223,6 @@ const MainRouter: React.FC = () => {
                   >
                     {renderMenuView(menuId)}
                   </FallbackSlideWrapper>
-                ) : isExiting && exitingMenu ? (
-                  <motion.div
-                    key={`exit-${menuId}-${exitingMenu.key}`}
-                    initial={{ opacity: 1, x: 0 }}
-                    animate={{ opacity: 0, x: -exitingMenu.dir * 12 }}
-                    transition={{ duration: 0.11 * speedFactor, ease: PAGE_EASE }}
-                    className="w-full"
-                  >
-                    {renderMenuView(menuId)}
-                  </motion.div>
                 ) : (
                   renderMenuView(menuId)
                 )}
@@ -265,6 +232,9 @@ const MainRouter: React.FC = () => {
         </div>
       </AppShell>
 
+      {/* Single shared object-pooled water ripple & splash canvas */}
+      <LiquidWaterCanvas />
+
       {/* Fullscreen & modal overlays rendered outside AppShell and portaled to document.body */}
       <AnimatePresence>
         {selectedCharId && <CharacterDetailView key="char-detail-overlay" />}
@@ -273,6 +243,7 @@ const MainRouter: React.FC = () => {
       <SharedCharFlight />
       <ThemeWashOverlay />
       <GlobalSearchModal />
+      <CompareLoadingOverlay />
     </MotionConfig>
   );
 };
@@ -280,7 +251,9 @@ const MainRouter: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <MainRouter />
+      <LiquidOSProvider>
+        <MainRouter />
+      </LiquidOSProvider>
     </AppProvider>
   );
 }

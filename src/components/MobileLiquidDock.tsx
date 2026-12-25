@@ -20,7 +20,9 @@ import {
   Settings,
   UserPlus,
 } from 'lucide-react';
-import { MENU_META, type MenuId } from '../types';
+import { DEFAULT_DOCK_SLOTS, MENU_META, type MenuId } from '../types';
+import { useApp } from '../context/AppContext';
+import { useLiquidOS } from '../context/LiquidOSContext';
 import { Glass } from './Glass';
 import { SPRING_GLASS } from '../lib/motionPresets';
 import { playTick } from '../lib/sound';
@@ -33,10 +35,7 @@ interface MobileLiquidDockProps {
   barsHidden: boolean;
   drawerOpen: boolean;
   isHemat: boolean;
-  dockMoving: boolean;
   barTransition: Transition;
-  onAnimationStart: () => void;
-  onAnimationComplete: () => void;
   onNavigate: (menu: MenuId) => void;
   onOpenMenu: () => void;
   onSelectTambahSubAction: (action: TambahSubAction) => void;
@@ -60,13 +59,7 @@ const DOCK_ICONS: Record<MenuId, React.ComponentType<{ size?: number; className?
   pengaturan: Settings,
 };
 
-const DOCK_SLOTS: { id: MenuId | 'menu'; label: string }[] = [
-  { id: 'beranda', label: 'Beranda' },
-  { id: 'koleksi', label: 'Koleksi' },
-  { id: 'tambah', label: 'Tambah' },
-  { id: 'tinggi', label: 'Tinggi' },
-  { id: 'menu', label: 'Menu' },
-];
+const TAMBAH_SLOT_FALLBACK: MenuId = 'tambah';
 
 const TAMBAH_SUB_ITEMS: {
   id: TambahSubAction;
@@ -95,18 +88,29 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
   barsHidden,
   drawerOpen,
   isHemat,
-  dockMoving,
   barTransition,
-  onAnimationStart,
-  onAnimationComplete,
   onNavigate,
   onOpenMenu,
   onSelectTambahSubAction,
 }) => {
+  const { settings } = useApp();
+  const { draggingItem, hoveredDockSlot, jiggleMode } = useLiquidOS();
+  const isMenuDropActive = draggingItem?.kind === 'menu';
+
+  const dockSlots = useMemo<{ id: MenuId | 'menu'; label: string }[]>(() => {
+    const custom =
+      settings.dockSlots?.length === 4 ? settings.dockSlots : DEFAULT_DOCK_SLOTS;
+    return [
+      ...custom.map((id) => ({ id, label: MENU_META[id]?.shortLabel || id })),
+      { id: 'menu' as const, label: 'Menu' },
+    ];
+  }, [settings.dockSlots]);
+
+  // -1 means active page is a sub-page not pinned in the dock (prevents stray blue bubble edge on Menu button — Bug C6)
   const dockSlotIndex = useMemo(() => {
-    const idx = DOCK_SLOTS.findIndex((s) => s.id === activeMenu);
-    return idx >= 0 ? idx : 4;
-  }, [activeMenu]);
+    return dockSlots.findIndex((s) => s.id === activeMenu);
+  }, [activeMenu, dockSlots]);
+  const bubbleVisible = dockSlotIndex >= 0;
 
   const barWrapRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -209,16 +213,21 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
     const grid = gridRef.current;
     const bubble = bubbleRef.current;
     if (!grid || !bubble) return;
-    const slotW = grid.clientWidth / DOCK_SLOTS.length;
+    if (slotIdx < 0) {
+      bubble.style.opacity = '0';
+      return;
+    }
+    const slotW = grid.clientWidth / dockSlots.length;
     if (slotW <= 0) return;
     const x = slotIdx * slotW;
     gestureRef.current.bubblePx = x;
+    bubble.style.opacity = '1';
     bubble.style.transition =
       instant || isHemat
         ? 'none'
-        : 'transform 340ms cubic-bezier(0.22, 1.18, 0.36, 1)';
+        : 'transform 320ms cubic-bezier(0.22, 1.16, 0.36, 1), opacity 160ms ease';
     bubble.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
-  }, [isHemat]);
+  }, [isHemat, dockSlots.length]);
 
   useEffect(() => {
     if (!gestureRef.current.isHolding) {
@@ -227,17 +236,15 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
   }, [dockSlotIndex, applyIdleBubblePosition]);
 
   useEffect(() => {
-    let lastWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
-    const onResize = () => {
-      const w = window.innerWidth;
-      if (Math.abs(w - lastWidth) < 2) return;
-      lastWidth = w;
+    const grid = gridRef.current;
+    if (!grid) return;
+    const ro = new ResizeObserver(() => {
       if (!gestureRef.current.isHolding) {
         applyIdleBubblePosition(dockSlotIndex, true);
       }
-    };
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
+    });
+    ro.observe(grid);
+    return () => ro.disconnect();
   }, [dockSlotIndex, applyIdleBubblePosition]);
 
   const updateSubHover = useCallback((clientX: number, clientY: number) => {
@@ -279,20 +286,17 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
     }
 
     const rect = grid.getBoundingClientRect();
-    const slotW = rect.width / DOCK_SLOTS.length;
+    const slotW = rect.width / dockSlots.length;
     const maxBubbleX = Math.max(0, rect.width - slotW);
 
     // Check outside bounds
     const inBarY = g.curY >= rect.top - 26 && g.curY <= rect.bottom + 36;
     const inBarX = g.curX >= rect.left - 24 && g.curX <= rect.right + 24;
 
-    // Detect slide upward on Tambah (idx 2) or Menu (idx 4)
-    if (
-      !g.subPanel &&
-      (g.currentIdx === 2 || g.currentIdx === 4) &&
-      g.curY < rect.top - 16
-    ) {
-      const panelKind = g.currentIdx === 2 ? 'tambah' : 'menu';
+    // Detect slide upward on Tambah slot or Menu slot (idx 4)
+    const isTambahSlot = dockSlots[g.currentIdx]?.id === TAMBAH_SLOT_FALLBACK;
+    if (!g.subPanel && (isTambahSlot || g.currentIdx === 4) && g.curY < rect.top - 16) {
+      const panelKind = isTambahSlot ? 'tambah' : 'menu';
       g.subPanel = panelKind;
       g.cancelled = false;
       vibratePulse(6);
@@ -337,6 +341,7 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
         g.stretchX = g.stretchX + (targetStretchX - g.stretchX) * 0.35;
         g.stretchY = g.stretchY + (targetStretchY - g.stretchY) * 0.35;
 
+        bubble.style.opacity = '1';
         bubble.style.transition = 'none';
         bubble.style.transform = `translate3d(${g.bubblePx.toFixed(2)}px, 0, 0)`;
 
@@ -353,7 +358,7 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
         const bubbleCenter = g.bubblePx + slotW / 2;
         const nearestIdx = Math.max(
           0,
-          Math.min(DOCK_SLOTS.length - 1, Math.floor(bubbleCenter / slotW))
+          Math.min(dockSlots.length - 1, Math.floor(bubbleCenter / slotW))
         );
         if (nearestIdx !== g.currentIdx) {
           g.currentIdx = nearestIdx;
@@ -389,7 +394,7 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
     }
 
     g.rafId = requestAnimationFrame(tickScrubFrame);
-  }, [resetSlotScales, updateSubHover]);
+  }, [resetSlotScales, updateSubHover, dockSlots]);
 
   const enterHoldMode = useCallback(() => {
     const g = gestureRef.current;
@@ -401,8 +406,8 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
 
     const grid = gridRef.current;
     if (grid) {
-      const slotW = grid.clientWidth / DOCK_SLOTS.length;
-      g.bubblePx = g.currentIdx * slotW;
+      const slotW = grid.clientWidth / dockSlots.length;
+      g.bubblePx = Math.max(0, g.currentIdx) * slotW;
     }
 
     document.documentElement.classList.add('kk-nav-scrubbing');
@@ -416,7 +421,7 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
     });
 
     g.rafId = requestAnimationFrame(tickScrubFrame);
-  }, [tickScrubFrame]);
+  }, [tickScrubFrame, dockSlots.length]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (barsHidden || drawerOpen || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -430,10 +435,10 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
     }
 
     const rect = grid.getBoundingClientRect();
-    const slotW = rect.width / DOCK_SLOTS.length;
+    const slotW = rect.width / dockSlots.length;
     const hitIdx = Math.max(
       0,
-      Math.min(DOCK_SLOTS.length - 1, Math.floor((e.clientX - rect.left) / slotW))
+      Math.min(dockSlots.length - 1, Math.floor((e.clientX - rect.left) / slotW))
     );
 
     const g = gestureRef.current;
@@ -497,7 +502,7 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
     const targetSub = g.subPanel;
     const hoveredSub = g.hoveredSubId;
     const cancelled = abort || g.cancelled;
-    const targetSlot = DOCK_SLOTS[g.currentIdx];
+    const targetSlot = dockSlots[g.currentIdx] || dockSlots[4];
 
     g.pointerId = null;
     g.isHolding = false;
@@ -533,7 +538,7 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
 
     // Either instant tap (<180ms) or hold+scrub release inside dock bar
     if (targetSlot.id === 'menu') {
-      applyIdleBubblePosition(4);
+      applyIdleBubblePosition(dockSlotIndex);
       onOpenMenu();
     } else {
       applyIdleBubblePosition(g.currentIdx);
@@ -551,9 +556,9 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
       initial={false}
       animate={{ y: barsHidden ? 118 : 0, opacity: barsHidden ? 0 : 1 }}
       transition={barTransition}
-      onAnimationStart={onAnimationStart}
-      onAnimationComplete={onAnimationComplete}
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 pointer-events-none"
+      className={`lg:hidden fixed bottom-0 left-0 right-0 pointer-events-none ${
+        isMenuDropActive ? 'z-[72]' : 'z-40'
+      }`}
       style={!isHemat ? ({ viewTransitionName: 'kk-nav' } as React.CSSProperties) : undefined}
     >
       {/* Contrast fade scrim behind bottom bar so underlying page text stays >= 4.5:1 clean */}
@@ -662,7 +667,7 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
             variant="bar"
             refract={!isHemat && !barsHidden}
             glare={!isHemat}
-            moving={dockMoving || drawerOpen}
+            moving={drawerOpen}
             className={`${barsHidden ? 'pointer-events-none' : 'pointer-events-auto'} h-[64px] p-1.5 rounded-[26px] select-none touch-none`}
             style={{ WebkitTouchCallout: 'none', userSelect: 'none', touchAction: 'none' }}
             onContextMenu={(e) => e.preventDefault()}
@@ -678,11 +683,12 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
               role="tablist"
               aria-label="Navigasi bawah"
             >
-              {/* Floating Liquid Glass Bubble Indicator */}
+              {/* Floating Liquid Glass Bubble Indicator — hidden cleanly when on non-dock sub-page (fixes Bug C6) */}
               <div
                 ref={bubbleRef}
                 aria-hidden="true"
-                className="pointer-events-none absolute top-0 bottom-0 left-0 w-1/5 flex items-center justify-center z-0 will-change-transform"
+                style={{ opacity: bubbleVisible || scrubState.active ? 1 : 0 }}
+                className="pointer-events-none absolute top-0 bottom-0 left-0 w-1/5 flex items-center justify-center z-0 will-change-transform transition-opacity duration-150"
               >
                 <div
                   ref={bubbleBodyRef}
@@ -690,22 +696,30 @@ export const MobileLiquidDock: React.FC<MobileLiquidDockProps> = ({
                 />
               </div>
 
-              {DOCK_SLOTS.map((slot, idx) => {
+              {dockSlots.map((slot, idx) => {
                 const isMenu = slot.id === 'menu';
                 const Icon = isMenu ? Menu : DOCK_ICONS[slot.id as MenuId];
                 const isActive = scrubState.active
                   ? scrubState.slotIdx === idx && !scrubState.cancelled
-                  : dockSlotIndex === idx;
+                  : isMenu
+                    ? dockSlotIndex < 0
+                    : dockSlotIndex === idx;
+                const isDropHover = !isMenu && hoveredDockSlot === idx;
 
                 return (
                   <div
-                    key={slot.id}
+                    key={`${slot.id}-${idx}`}
                     role="tab"
                     aria-selected={isActive}
-                    className={`relative z-10 flex flex-col items-center justify-center h-full rounded-[20px] pointer-events-none select-none transition-colors duration-150 ${
-                      isActive
-                        ? 'text-[var(--kk-dock-active,#0047FF)]'
-                        : 'text-[#111318]/72 dark:text-white/72'
+                    data-dock-drop-slot={!isMenu ? idx : undefined}
+                    className={`relative z-10 flex flex-col items-center justify-center h-full rounded-[20px] select-none transition-all duration-150 ${
+                      isDropHover
+                        ? 'kk-dock-drop-hover text-[#0047FF] dark:text-[#7BA4FF]'
+                        : isActive
+                          ? 'text-[var(--kk-dock-active,#0047FF)]'
+                          : 'text-[#111318]/72 dark:text-white/72'
+                    } ${jiggleMode && !isMenu && !isHemat ? 'kk-jiggle' : ''} ${
+                      isMenuDropActive && !isMenu ? 'pointer-events-auto' : 'pointer-events-none'
                     }`}
                   >
                     <div

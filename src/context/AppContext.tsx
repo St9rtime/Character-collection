@@ -24,6 +24,8 @@ import {
   SEED_TIER_LISTS,
 } from '../lib/seedData';
 import {
+  DEFAULT_DOCK_SLOTS,
+  DEFAULT_HOME_SHORTCUT_ORDER,
   DEFAULT_SETTINGS,
   type ActivityItem,
   type AppSettings,
@@ -31,6 +33,7 @@ import {
   type CharacterDraft,
   type CharacterFolder,
   type CharacterTemplate,
+  type CompareEasterEggId,
   type ExportPayload,
   type Fandom,
   type HeightLineup,
@@ -72,6 +75,15 @@ export interface CharFlightState {
   mode: 'open' | 'close';
 }
 
+export interface CompareLoadingState {
+  key: number;
+  mode: 'tinggi' | 'statistik';
+  charIds: string[];
+  originX: number;
+  originY: number;
+  whaleChanceHit: boolean;
+}
+
 interface AppContextValue {
   ready: boolean;
   activeMenu: MenuId;
@@ -101,6 +113,10 @@ interface AppContextValue {
   statPreloadIds: string[];
   jumpToStatCompare: (ids: string[]) => void;
   clearStatPreload: () => void;
+  compareLoading: CompareLoadingState | null;
+  dismissCompareLoading: () => void;
+  setComparePickedIds: (mode: 'tinggi' | 'statistik', ids: string[]) => void;
+  unlockCompareEasterEgg: (id: CompareEasterEggId) => Promise<void>;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
 
@@ -173,6 +189,8 @@ interface AppContextValue {
   toggleThemeWithWave: (origin?: { x: number; y: number }, targetMode?: AppSettings['themeMode']) => void;
   logActivity: (text: string, kind: ActivityItem['kind'], characterId?: string) => Promise<void>;
   importPayload: (payload: ExportPayload, strategy: 'merge' | 'overwrite' | 'skip') => Promise<{ added: number; updated: number; skipped: number }>;
+  mergeCharactersToFolder: (sourceId: string, targetId: string) => Promise<void>;
+  resetLayoutDefaults: () => Promise<void>;
   resetAllData: () => Promise<void>;
 }
 
@@ -200,7 +218,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [wizardPrefill, setWizardPrefill] = useState<Partial<Character> | null>(null);
   const [heightPreloadIds, setHeightPreloadIds] = useState<string[]>([]);
   const [statPreloadIds, setStatPreloadIds] = useState<string[]>([]);
+  const [compareLoading, setCompareLoading] = useState<CompareLoadingState | null>(null);
+  const compareKeyRef = useRef(0);
+  const lastPointerPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener('pointerdown', onPointerDown, { passive: true, capture: true });
+    return () => window.removeEventListener('pointerdown', onPointerDown, { capture: true });
+  }, []);
 
   const [allCharacters, setAllCharacters] = useState<Character[]>([]);
   const [fandoms, setFandoms] = useState<Fandom[]>([]);
@@ -213,6 +242,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [drafts, setDrafts] = useState<CharacterDraft[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  settingsRef.current = settings;
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastsRef = useRef<ToastMessage[]>([]);
   toastsRef.current = toasts;
@@ -371,6 +402,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               db.settings?.widgetPreferences?.length
                 ? db.settings.widgetPreferences
                 : DEFAULT_SETTINGS.widgetPreferences,
+            dockSlots:
+              db.settings?.dockSlots?.length === 4
+                ? db.settings.dockSlots
+                : [...DEFAULT_DOCK_SLOTS],
+            homeShortcutOrder:
+              db.settings?.homeShortcutOrder?.length
+                ? db.settings.homeShortcutOrder
+                : [...DEFAULT_HOME_SHORTCUT_ORDER],
+            characterOrder: Array.isArray(db.settings?.characterOrder) ? db.settings.characterOrder : [],
+            folderOrder: Array.isArray(db.settings?.folderOrder) ? db.settings.folderOrder : [],
+            compareEasterEggs: Array.isArray(db.settings?.compareEasterEggs)
+              ? db.settings.compareEasterEggs
+              : [],
           };
           setSettings(mergedSettings);
         }
@@ -1307,6 +1351,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           })
         : null;
 
+      const triggerCompareOverlay = (mode: 'tinggi' | 'statistik', charIds: string[]) => {
+        compareKeyRef.current += 1;
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+        const lp = lastPointerPosRef.current;
+        setCompareLoading({
+          key: compareKeyRef.current,
+          mode,
+          charIds,
+          originX: lp.x > 0 ? lp.x : vw / 2,
+          originY: lp.y > 0 ? lp.y : vh * 0.85,
+          whaleChanceHit: Math.random() < 0.01,
+        });
+      };
+
+      const isCompareTarget = menu === 'tinggi' || menu === 'statistik';
+      if (isCompareTarget) {
+        triggerCompareOverlay(menu, []);
+        setVtActive(false);
+        applySwitch();
+        restoreScrollY(nextSaved);
+        return;
+      }
+
       if (allowMotion && doc && typeof doc.startViewTransition === 'function') {
         document.documentElement.dataset.navDir = dir > 0 ? 'fwd' : 'back';
         vtSupportedRef.current = true;
@@ -1333,6 +1401,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeMenu, selectedFandomId, settings.menuPreferences, settings.animationsEnabled, settings.motionIntensity, getScrollKey, restoreScrollY, clearToasts]
   );
 
+  const dismissCompareLoading = useCallback(() => {
+    setCompareLoading(null);
+  }, []);
+
+  const setComparePickedIds = useCallback((mode: 'tinggi' | 'statistik', ids: string[]) => {
+    const unique = Array.from(new Set(ids.filter(Boolean)));
+    if (mode === 'tinggi') {
+      setHeightPreloadIds(unique);
+    } else {
+      setStatPreloadIds(unique);
+    }
+  }, []);
+
+  const unlockCompareEasterEgg = useCallback(async (eggId: CompareEasterEggId) => {
+    const existing = settingsRef.current.compareEasterEggs || [];
+    if (existing.includes(eggId)) return;
+    setSettings((prev) => {
+      const cur = prev.compareEasterEggs || [];
+      if (cur.includes(eggId)) return prev;
+      const next: AppSettings = {
+        ...prev,
+        compareEasterEggs: [...cur, eggId],
+        achievementsUnlockedAt: {
+          ...prev.achievementsUnlockedAt,
+          [eggId]: new Date().toISOString(),
+        },
+      };
+      settingsRef.current = next;
+      setKV('settings', next).catch(console.error);
+      return next;
+    });
+    pushToast({ text: 'Lencana rahasia terbuka!', kind: 'success' });
+  }, [pushToast]);
+
   const startEditCharacter = useCallback((id: string | null, prefill?: Partial<Character>) => {
     setEditingCharId(id);
     setWizardPrefill(prefill || null);
@@ -1347,20 +1449,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCharFlight(null);
     setSelectedCharId(null);
     setQuickPreviewCharId(null);
-    handleSetActiveMenu('tinggi');
-  }, [handleSetActiveMenu]);
+    clearToasts();
+    compareKeyRef.current += 1;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    const lp = lastPointerPosRef.current;
+    setCompareLoading({
+      key: compareKeyRef.current,
+      mode: 'tinggi',
+      charIds: ids,
+      originX: lp.x > 0 ? lp.x : vw / 2,
+      originY: lp.y > 0 ? lp.y : vh * 0.85,
+      whaleChanceHit: Math.random() < 0.01,
+    });
+    setVtActive(false);
+    setActiveMenu('tinggi');
+  }, [clearToasts]);
 
   const jumpToStatCompare = useCallback((ids: string[]) => {
     setStatPreloadIds(ids);
     setCharFlight(null);
     setSelectedCharId(null);
     setQuickPreviewCharId(null);
-    handleSetActiveMenu('statistik');
-  }, [handleSetActiveMenu]);
+    clearToasts();
+    compareKeyRef.current += 1;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    const lp = lastPointerPosRef.current;
+    setCompareLoading({
+      key: compareKeyRef.current,
+      mode: 'statistik',
+      charIds: ids,
+      originX: lp.x > 0 ? lp.x : vw / 2,
+      originY: lp.y > 0 ? lp.y : vh * 0.85,
+      whaleChanceHit: Math.random() < 0.01,
+    });
+    setVtActive(false);
+    setActiveMenu('statistik');
+  }, [clearToasts]);
 
   const clearWizardPrefill = useCallback(() => setWizardPrefill(null), []);
   const clearHeightPreload = useCallback(() => setHeightPreloadIds([]), []);
   const clearStatPreload = useCallback(() => setStatPreloadIds([]), []);
+
+  const mergeCharactersToFolder = useCallback(
+    async (sourceId: string, targetId: string) => {
+      if (!sourceId || !targetId || sourceId === targetId) return;
+      const a = allCharacters.find((c) => c.id === sourceId);
+      const b = allCharacters.find((c) => c.id === targetId);
+      if (!a || !b) return;
+      const newFolder: CharacterFolder = {
+        id: uid('fold'),
+        name: `${b.name.split(' ')[0]} & ${a.name.split(' ')[0]}`,
+        description: `Folder gabungan dari ${b.name} dan ${a.name}`,
+        color: b.themeColor || a.themeColor || '#0047FF',
+        characterIds: [b.id, a.id],
+        createdAt: new Date().toISOString(),
+      };
+      await putOne('folders', newFolder);
+      setFolders((prev) => [newFolder, ...prev]);
+      pushToast({ text: `Digabung jadi folder "${newFolder.name}"!`, kind: 'success' });
+    },
+    [allCharacters, pushToast]
+  );
+
+  const resetLayoutDefaults = useCallback(async () => {
+    await updateSettings({
+      menuPreferences: DEFAULT_SETTINGS.menuPreferences,
+      dockSlots: [...DEFAULT_DOCK_SLOTS],
+      homeShortcutOrder: [...DEFAULT_HOME_SHORTCUT_ORDER],
+      characterOrder: [],
+      folderOrder: [],
+      nodePositions: {},
+    });
+    pushToast({ text: 'Tata letak menu & pintasan dikembalikan ke default.', kind: 'success' });
+  }, [updateSettings, pushToast]);
 
   const value: AppContextValue = useMemo(
     () => ({
@@ -1392,6 +1555,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       statPreloadIds,
       jumpToStatCompare,
       clearStatPreload,
+      compareLoading,
+      dismissCompareLoading,
+      setComparePickedIds,
+      unlockCompareEasterEgg,
       searchOpen,
       setSearchOpen,
       characters,
@@ -1440,6 +1607,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleThemeWithWave,
       logActivity,
       importPayload,
+      mergeCharactersToFolder,
+      resetLayoutDefaults,
       resetAllData,
     }),
     [
@@ -1471,6 +1640,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       statPreloadIds,
       jumpToStatCompare,
       clearStatPreload,
+      compareLoading,
+      dismissCompareLoading,
+      setComparePickedIds,
+      unlockCompareEasterEgg,
       searchOpen,
       characters,
       trashedCharacters,
@@ -1518,6 +1691,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleThemeWithWave,
       logActivity,
       importPayload,
+      mergeCharactersToFolder,
+      resetLayoutDefaults,
       resetAllData,
     ]
   );

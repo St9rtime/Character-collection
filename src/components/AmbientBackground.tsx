@@ -88,6 +88,30 @@ export const AmbientBackground: React.FC = () => {
   const isRamai = settings.motionIntensity === 'ramai';
   const isHemat = !settings.animationsEnabled || settings.motionIntensity === 'hemat';
   const isFps30 = settings.targetFps === 30;
+  const layerRef = React.useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isAnimated || isFps30) return;
+    let rafId: number | null = null;
+    let nextX = 0;
+    let nextY = 0;
+    const onMove = (e: PointerEvent) => {
+      nextX = ((e.clientX / Math.max(1, window.innerWidth)) - 0.5) * (isRamai ? 26 : 14);
+      nextY = ((e.clientY / Math.max(1, window.innerHeight)) - 0.5) * (isRamai ? 22 : 12);
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        if (layerRef.current) {
+          layerRef.current.style.transform = `translate3d(${nextX.toFixed(1)}px, ${nextY.toFixed(1)}px, 0)`;
+        }
+      });
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [isAnimated, isFps30, isRamai]);
 
   const [c1, c2, c3] = palette;
 
@@ -110,42 +134,47 @@ export const AmbientBackground: React.FC = () => {
       className="fixed inset-0 z-0 pointer-events-none overflow-hidden select-none"
       style={{ contain: 'strict', transform: 'translateZ(0)' }}
     >
-      {/* Max 3 lightweight radial orbs (2 in 30 FPS mode) following active menu / character colors */}
       <div
-        className={`absolute -top-28 -left-24 w-[50vw] max-w-[560px] aspect-square rounded-full ${
-          isAnimated ? 'ambient-drift-a' : ''
-        }`}
-        style={{
-          background: `radial-gradient(circle at 40% 40%, ${hexWithAlpha(c1, isFps30 ? 0.22 : 0.3)}, ${hexWithAlpha(c1, 0)} 68%)`,
-          opacity: isFps30 ? 0.65 : isRamai ? 1 : 0.5,
-          animationDuration: isFps30 ? '28s' : isRamai ? '13s' : '24s',
-          transition: 'background 650ms ease, opacity 350ms ease',
-        }}
-      />
-      <div
-        className={`absolute top-[16%] -right-28 w-[46vw] max-w-[520px] aspect-square rounded-full ${
-          isAnimated ? 'ambient-drift-b' : ''
-        }`}
-        style={{
-          background: `radial-gradient(circle at 55% 45%, ${hexWithAlpha(c2, isFps30 ? 0.2 : 0.28)}, ${hexWithAlpha(c2, 0)} 68%)`,
-          opacity: isFps30 ? 0.6 : isRamai ? 1 : 0.46,
-          animationDuration: isFps30 ? '32s' : isRamai ? '16s' : '28s',
-          transition: 'background 650ms ease, opacity 350ms ease',
-        }}
-      />
-      {!isFps30 && (
+        ref={layerRef}
+        className="w-full h-full relative transition-transform duration-700 ease-out"
+      >
+        {/* Max 3 lightweight radial orbs (2 in 30 FPS mode) following active menu / character colors */}
         <div
-          className={`absolute -bottom-32 left-[20%] w-[54vw] max-w-[600px] aspect-square rounded-full ${
-            isAnimated ? 'ambient-drift-c' : ''
+          className={`absolute -top-28 -left-24 w-[50vw] max-w-[560px] aspect-square rounded-full ${
+            isAnimated ? 'ambient-drift-a' : ''
           }`}
           style={{
-            background: `radial-gradient(circle at 50% 50%, ${hexWithAlpha(c3, 0.26)}, ${hexWithAlpha(c3, 0)} 70%)`,
-            opacity: isRamai ? 1 : 0.44,
-            animationDuration: isRamai ? '18s' : '30s',
+            background: `radial-gradient(circle at 40% 40%, ${hexWithAlpha(c1, isFps30 ? 0.24 : 0.34)}, ${hexWithAlpha(c1, 0)} 68%)`,
+            opacity: isFps30 ? 0.65 : isRamai ? 1 : 0.56,
+            animationDuration: isFps30 ? '28s' : isRamai ? '13s' : '24s',
             transition: 'background 650ms ease, opacity 350ms ease',
           }}
         />
-      )}
+        <div
+          className={`absolute top-[16%] -right-28 w-[46vw] max-w-[520px] aspect-square rounded-full ${
+            isAnimated ? 'ambient-drift-b' : ''
+          }`}
+          style={{
+            background: `radial-gradient(circle at 55% 45%, ${hexWithAlpha(c2, isFps30 ? 0.22 : 0.32)}, ${hexWithAlpha(c2, 0)} 68%)`,
+            opacity: isFps30 ? 0.6 : isRamai ? 1 : 0.5,
+            animationDuration: isFps30 ? '32s' : isRamai ? '16s' : '28s',
+            transition: 'background 650ms ease, opacity 350ms ease',
+          }}
+        />
+        {!isFps30 && (
+          <div
+            className={`absolute -bottom-32 left-[20%] w-[54vw] max-w-[600px] aspect-square rounded-full ${
+              isAnimated ? 'ambient-drift-c' : ''
+            }`}
+            style={{
+              background: `radial-gradient(circle at 50% 50%, ${hexWithAlpha(c3, 0.28)}, ${hexWithAlpha(c3, 0)} 70%)`,
+              opacity: isRamai ? 1 : 0.48,
+              animationDuration: isRamai ? '18s' : '30s',
+              transition: 'background 650ms ease, opacity 350ms ease',
+            }}
+          />
+        )}
+      </div>
     </div>
   );
 };

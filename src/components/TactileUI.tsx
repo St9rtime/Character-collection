@@ -519,6 +519,27 @@ export const JellySlider: React.FC<JellySliderProps> = ({
   );
 
   const frac = Math.max(0, Math.min(1, (localVal - min) / Math.max(0.0001, max - min)));
+  const trackRef = useRef<HTMLDivElement>(null);
+  const pointerLockRef = useRef<{
+    id: number;
+    startX: number;
+    startY: number;
+    mode: 'pending' | 'horizontal' | 'vertical';
+  } | null>(null);
+
+  const applyClientX = useCallback(
+    (clientX: number) => {
+      const tr = trackRef.current;
+      if (!tr) return;
+      const r = tr.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+      const raw = min + ratio * (max - min);
+      const stepped = Math.round(raw / step) * step;
+      const clamped = Math.max(min, Math.min(max, Number(stepped.toFixed(4))));
+      scheduleChange(clamped);
+    },
+    [min, max, step, scheduleChange]
+  );
 
   return (
     <div className={`space-y-1.5 ${className}`}>
@@ -534,7 +555,7 @@ export const JellySlider: React.FC<JellySliderProps> = ({
               isHemat
                 ? undefined
                 : {
-                    scale: dragging ? 1.28 : 1,
+                    scale: dragging ? 1.24 : 1,
                     color: dragging ? accentColor : undefined,
                   }
             }
@@ -545,39 +566,100 @@ export const JellySlider: React.FC<JellySliderProps> = ({
           </motion.span>
         </div>
       )}
-      <div className="relative flex items-center h-6">
-        <div className="absolute inset-x-0 h-2 rounded-full bg-[#111318]/12 dark:bg-white/15 overflow-hidden pointer-events-none">
+      <div
+        ref={trackRef}
+        data-no-ptr="true"
+        onPointerDown={(e) => {
+          pointerLockRef.current = {
+            id: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            mode: e.pointerType === 'mouse' ? 'horizontal' : 'pending',
+          };
+          if (e.pointerType === 'mouse') {
+            setDragging(true);
+            applyClientX(e.clientX);
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // ignore
+            }
+          }
+        }}
+        onPointerMove={(e) => {
+          const p = pointerLockRef.current;
+          if (!p || p.id !== e.pointerId) return;
+          if (p.mode === 'pending') {
+            const dx = Math.abs(e.clientX - p.startX);
+            const dy = Math.abs(e.clientY - p.startY);
+            if (dx > 6 || dy > 6) {
+              if (dy > dx * 0.9) {
+                p.mode = 'vertical';
+                return;
+              }
+              p.mode = 'horizontal';
+              setDragging(true);
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+            } else {
+              return;
+            }
+          }
+          if (p.mode === 'horizontal') {
+            applyClientX(e.clientX);
+          }
+        }}
+        onPointerUp={(e) => {
+          const p = pointerLockRef.current;
+          if (!p || p.id !== e.pointerId) return;
+          pointerLockRef.current = null;
+          setDragging(false);
+          flushPending();
+        }}
+        onPointerCancel={(e) => {
+          const p = pointerLockRef.current;
+          if (!p || p.id !== e.pointerId) return;
+          pointerLockRef.current = null;
+          setDragging(false);
+          flushPending();
+        }}
+        className="relative flex items-center h-7 cursor-pointer select-none touch-pan-y"
+        style={{ touchAction: 'pan-y' }}
+      >
+        <div className="absolute inset-x-0 h-2.5 rounded-full bg-[#111318]/12 dark:bg-white/15 overflow-hidden pointer-events-none shadow-[inset_0_1px_2px_rgba(17,19,24,0.14)]">
           <div
-            className="w-full h-full rounded-full origin-left"
-            style={{ transform: `scaleX(${frac.toFixed(4)})`, backgroundColor: accentColor }}
-          />
+            className="w-full h-full rounded-full origin-left relative"
+            style={{
+              transform: `scaleX(${frac.toFixed(4)})`,
+              background: `linear-gradient(90deg, ${accentColor} 0%, #38BDF8 100%)`,
+            }}
+          >
+            <span className="absolute inset-x-0 top-0 h-[45%] bg-white/45 rounded-full" />
+          </div>
         </div>
+        {/* Visual glossy droplet thumb */}
+        <span
+          aria-hidden="true"
+          style={{
+            left: `${(frac * 100).toFixed(2)}%`,
+            borderColor: accentColor,
+            transform: `translate(-50%, -50%) scale(${dragging ? 1.32 : 1})`,
+          }}
+          className="pointer-events-none absolute top-1/2 w-5 h-5 rounded-full bg-white dark:bg-[#F8FAFC] border-[2.5px] shadow-md transition-transform duration-150"
+        />
+        {/* Accessible hidden keyboard range input — pointer events handled by direction-locked track */}
         <input
           type="range"
           min={min}
           max={max}
           step={step}
           value={localVal}
-          data-no-ptr="true"
-          onTouchStart={(e) => e.stopPropagation()}
-          onPointerDown={() => setDragging(true)}
-          onPointerUp={() => {
-            setDragging(false);
-            flushPending();
-          }}
-          onPointerCancel={() => {
-            setDragging(false);
-            flushPending();
-          }}
-          onBlur={() => {
-            setDragging(false);
-            flushPending();
-          }}
           onChange={(e) => scheduleChange(Number(e.target.value))}
           aria-label={label}
-          data-dragging={dragging ? 'true' : undefined}
-          className="relative z-10 w-full h-6 jelly-range touch-pan-x"
-          style={{ '--jr-accent': accentColor } as React.CSSProperties}
+          className="sr-only"
         />
       </div>
     </div>
@@ -1072,19 +1154,24 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
       onTouchCancel={handleTouchEnd}
       className="relative w-full"
     >
-      {/* Floating Liquid Glass chip positioned right below sticky 54px header as content pushes down */}
+      {/* Floating Liquid Glass droplet indicator positioned right below header (Stage B) */}
       <div
         ref={slotRef}
         aria-hidden="true"
         style={{ opacity: 0 }}
-        className="lg:hidden absolute top-2 left-0 right-0 z-20 flex items-center justify-center pointer-events-none"
+        className="lg:hidden absolute top-2 left-0 right-0 z-20 flex flex-col items-center justify-center pointer-events-none"
       >
-        <motion.div animate={mascotControls}>
+        <motion.div animate={mascotControls} className="flex flex-col items-center">
+          <div
+            className={`w-3.5 h-3.5 -mb-1 rounded-b-full rounded-t-md bg-gradient-to-b from-[#38BDF8] to-[#0047FF] transition-transform duration-150 ${
+              readyToRelease ? 'scale-y-150 scale-x-75 opacity-95' : 'scale-y-100 opacity-75'
+            }`}
+          />
           <div
             ref={pillRef}
-            className="kk-glass-bar kk-bg-blur flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold text-[#0047FF] dark:text-[#7BA4FF]"
+            className="kk-glass-bar kk-bg-blur flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold text-[#0047FF] dark:text-[#7BA4FF] shadow-lg"
           >
-            <span className="w-5 h-5 rounded-full bg-[#0047FF] text-white flex items-center justify-center font-display text-[10px] font-black shadow-sm">
+            <span className="w-5 h-5 rounded-full bg-gradient-to-br from-[#38BDF8] to-[#0047FF] text-white flex items-center justify-center font-display text-[10px] font-black shadow-sm">
               KK
             </span>
             <span>{refreshing ? 'Menyegarkan…' : readyToRelease ? 'Lepas!' : 'Tarik segarkan'}</span>

@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, FolderOpen, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useLiquidOS } from '../context/LiquidOSContext';
 import { shadeHex } from '../lib/imageUtils';
 import { uid } from '../lib/db';
 import type { CharacterFolder } from '../types';
@@ -13,10 +14,38 @@ import { SPRING_BOUNCY, SPRING_GLASS } from '../lib/motionPresets';
 import { playClick, playSheetClose, playSheetOpen, playSuccess } from '../lib/sound';
 
 export const FoldersView: React.FC = () => {
-  const { folders, characters, saveFolder, deleteFolder, openCharacter, pushToast } = useApp();
+  const { folders, characters, settings, updateSettings, saveFolder, deleteFolder, openCharacter, pushToast } = useApp();
+  const { jiggleMode, bindLiquidItem } = useLiquidOS();
   const { isHemat } = useMotionPrefs();
   const [openedId, setOpenedId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+
+  const orderedFolders = useMemo(() => {
+    const order = settings.folderOrder || [];
+    if (!order.length) return folders;
+    return [...folders].sort((a, b) => {
+      const ia = order.indexOf(a.id);
+      const ib = order.indexOf(b.id);
+      if (ia === -1 && ib === -1) return 0;
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+  }, [folders, settings.folderOrder]);
+
+  const reorderFolders = useCallback(
+    (dragId: string, overId: string) => {
+      if (dragId === overId) return;
+      const ids = orderedFolders.map((f) => f.id);
+      const from = ids.indexOf(dragId);
+      const to = ids.indexOf(overId);
+      if (from < 0 || to < 0) return;
+      const [moved] = ids.splice(from, 1);
+      ids.splice(to, 0, moved);
+      updateSettings({ folderOrder: ids });
+    },
+    [orderedFolders, updateSettings]
+  );
   useBodyScrollLock(modalOpen);
   const [editId, setEditId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -96,14 +125,32 @@ export const FoldersView: React.FC = () => {
         />
       ) : (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 pt-4 items-start">
-        {folders.map((fd, fIdx) => {
+        {orderedFolders.map((fd, fIdx) => {
           const isOpen = openedId === fd.id;
           const items = fd.characterIds
             .map((id) => characters.find((c) => c.id === id))
             .filter(Boolean) as typeof characters;
+          const dragBind = bindLiquidItem({
+            item: { kind: 'folder', id: fd.id, label: fd.name, accent: fd.color },
+            contextMenu: {
+              title: fd.name,
+              subtitle: `${items.length} karakter`,
+              accent: fd.color,
+              onOpen: () => setOpenedId(isOpen ? null : fd.id),
+              onEdit: () => openEditor(fd),
+              onDelete: async () => {
+                await deleteFolder(fd.id);
+                if (openedId === fd.id) setOpenedId(null);
+              },
+            },
+            onReorder: reorderFolders,
+            disabled: isHemat,
+          });
           return (
             <motion.div
               key={fd.id}
+              data-liquid-kind="folder"
+              data-liquid-id={fd.id}
               initial={isHemat ? false : { opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={
@@ -111,10 +158,18 @@ export const FoldersView: React.FC = () => {
                   ? { duration: 0.1 }
                   : { duration: 0.28, delay: Math.min(8, fIdx) * 0.04, ease: [0.22, 1, 0.36, 1] }
               }
-              className={`space-y-3 relative ${isOpen ? 'z-20' : 'z-0'}`}
+              className={`space-y-3 relative ${isOpen ? 'z-20' : 'z-0'} ${
+                jiggleMode && !isHemat ? 'kk-jiggle' : ''
+              }`}
             >
               <div
+                onPointerDown={dragBind.onPointerDown}
+                onPointerMove={dragBind.onPointerMove}
+                onPointerUp={dragBind.onPointerUp}
+                onPointerCancel={dragBind.onPointerCancel}
+                onContextMenu={dragBind.onContextMenu}
                 onClick={() => {
+                  if (dragBind.consumeLiquidAction()) return;
                   if (isOpen) playSheetClose();
                   else playSheetOpen();
                   setOpenedId(isOpen ? null : fd.id);

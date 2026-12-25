@@ -136,7 +136,9 @@ const HeightStageCharSlot = React.memo<{
         }}
       >
         <span
-          className={`absolute left-1/2 -translate-x-1/2 -top-5 px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-white whitespace-nowrap shadow-sm ${
+          className={`absolute left-1/2 -translate-x-1/2 ${
+            idx % 2 === 0 ? '-top-5' : '-top-10'
+          } px-1.5 py-0.5 rounded text-[10px] font-mono font-bold text-white whitespace-nowrap shadow-sm ${
             isActive ? 'ring-2 ring-white/90' : ''
           }`}
           style={{ backgroundColor: char.themeColor }}
@@ -183,7 +185,7 @@ const HeightStageCharSlot = React.memo<{
           <>
             <div
               data-no-ptr="true"
-              className="absolute left-[-16px] right-[-16px] h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
+              className="absolute inset-x-0 h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
               style={{ top: `${entry.headLine * 100}%` }}
               onClick={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
@@ -193,14 +195,14 @@ const HeightStageCharSlot = React.memo<{
               }}
             >
               <div className="w-full border-t-2 border-rose-500" />
-              <span className="absolute -right-12 px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold whitespace-nowrap">
+              <span className="absolute right-0 -top-4 px-1.5 py-0.5 rounded bg-rose-500 text-white text-[9px] font-bold whitespace-nowrap shadow-sm">
                 Kepala
               </span>
             </div>
 
             <div
               data-no-ptr="true"
-              className="absolute left-[-16px] right-[-16px] h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
+              className="absolute inset-x-0 h-5 -translate-y-1/2 flex items-center cursor-ns-resize z-30 touch-none"
               style={{ top: `${entry.footLine * 100}%` }}
               onClick={(e) => e.stopPropagation()}
               onTouchStart={(e) => e.stopPropagation()}
@@ -210,7 +212,7 @@ const HeightStageCharSlot = React.memo<{
               }}
             >
               <div className="w-full border-t-2 border-blue-500" />
-              <span className="absolute -right-10 px-1.5 py-0.5 rounded bg-blue-500 text-white text-[9px] font-bold whitespace-nowrap">
+              <span className="absolute right-0 -bottom-4 px-1.5 py-0.5 rounded bg-blue-500 text-white text-[9px] font-bold whitespace-nowrap shadow-sm">
                 Kaki
               </span>
             </div>
@@ -1171,7 +1173,7 @@ export const HeightCompareView: React.FC = () => {
             panDragRef.current = { startX: e.clientX, origPan: panX };
           }
         }}
-        className={`relative rounded-lg overflow-x-auto overflow-y-hidden overscroll-x-contain border border-[#111318]/10 dark:border-white/10 select-none ${
+        className={`relative rounded-xl overflow-x-auto overflow-y-hidden scrollbar-none overscroll-x-contain border border-[#111318]/10 dark:border-white/10 select-none ${
           panMode ? 'cursor-grab active:cursor-grabbing touch-none' : 'touch-pan-x touch-pan-y'
         }`}
         style={{
@@ -1200,11 +1202,13 @@ export const HeightCompareView: React.FC = () => {
                 }}
               />
               <span
-                className="absolute left-2 bottom-0.5 text-[10px] font-mono tabular-nums font-semibold opacity-75 whitespace-nowrap"
+                className="absolute left-1.5 bottom-0.5 px-1 rounded bg-white/55 dark:bg-black/35 text-[9px] sm:text-[10px] font-mono tabular-nums font-semibold opacity-85 whitespace-nowrap"
                 style={{ color: bd.fg }}
               >
-                {unit !== 'ft' && `${cm}cm`}
-                {unit === 'both' && ' / '}
+                {unit !== 'ft' && `${cm}`}
+                {unit === 'cm' && <span className="hidden sm:inline">cm</span>}
+                {unit === 'both' && <span className="hidden sm:inline">cm / </span>}
+                {unit === 'both' && <span className="sm:hidden">·</span>}
                 {unit !== 'cm' && cmToFeetInches(cm)}
               </span>
             </div>
@@ -1226,7 +1230,7 @@ export const HeightCompareView: React.FC = () => {
 
         {/* Standing lineup row */}
         <div
-          className="absolute left-0 bottom-0 flex items-end justify-center gap-1.5 sm:gap-6 pl-8 pr-2 sm:px-14"
+          className="absolute left-0 bottom-0 flex items-end justify-center gap-3 sm:gap-7 pl-12 pr-6 sm:px-14"
           style={{
             height: `${stageHeightPx}px`,
             transform: `translateX(${panX}px)`,

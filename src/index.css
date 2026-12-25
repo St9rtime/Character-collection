@@ -102,6 +102,14 @@
   background: rgba(243, 245, 248, 0.18);
 }
 
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Prevent native callout & text selection while scrubbing bottom dock */
 html.kk-nav-scrubbing,
 html.kk-nav-scrubbing * {
@@ -341,13 +349,12 @@ html[data-nav-dir="back"]::view-transition-new(kk-page) {
   border-bottom-color: rgba(0, 0, 0, 0.45);
 }
 
+/* Real backdrop-filter strictly limited to floating chrome: bar, heavy sheets/modals, lifted bubble, toast */
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .kk-glass,
   .kk-glass-bar,
   .kk-glass-heavy,
   .kk-glass-bubble,
   .kk-glass-toast,
-  .liquid-glass,
   .liquid-glass-bar,
   .liquid-glass-heavy {
     backdrop-filter: var(--kk-glass-filter);
@@ -832,4 +839,55 @@ input[type="range"].jelly-range[data-dragging="true"]::-moz-range-thumb {
     linear-gradient(-45deg, #272B36 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, #272B36 75%),
     linear-gradient(-45deg, transparent 75%, #272B36 75%);
+}
+
+/* ========== LIQUID OS JIGGLE & WAVY WATER TUBE ========== */
+@keyframes kkJiggle {
+  0%, 100% { transform: rotate(-1.1deg) translate3d(0, -0.5px, 0); }
+  50% { transform: rotate(1.1deg) translate3d(0, 0.5px, 0); }
+}
+.kk-jiggle {
+  animation: kkJiggle 0.28s ease-in-out infinite;
+  transform-origin: center center;
+}
+.kk-jiggle:nth-child(even) {
+  animation-delay: -0.14s;
+  animation-direction: reverse;
+}
+
+@keyframes kkLiquidWaveShift {
+  0% { transform: translate3d(-40%, 0, 0); }
+  100% { transform: translate3d(0%, 0, 0); }
+}
+.kk-liquid-wave-strip {
+  width: 220%;
+  background: repeating-linear-gradient(
+    -55deg,
+    rgba(255, 255, 255, 0.36) 0px,
+    rgba(255, 255, 255, 0.36) 10px,
+    transparent 10px,
+    transparent 22px
+  );
+  animation: kkLiquidWaveShift 2.2s linear infinite;
+}
+
+/* Smooth GPU water merge halo */
+.kk-merge-target {
+  outline: 3px solid #38BDF8;
+  outline-offset: 3px;
+  transform: scale(1.04);
+  box-shadow: 0 0 0 8px rgba(56, 189, 248, 0.28), 0 14px 30px -10px rgba(0, 71, 255, 0.4);
+}
+.kk-dock-drop-hover {
+  background: rgba(0, 71, 255, 0.22) !important;
+  outline: 2px solid #0047FF;
+  outline-offset: -2px;
+  transform: scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kk-jiggle,
+  .kk-liquid-wave-strip {
+    animation: none !important;
+  }
 }

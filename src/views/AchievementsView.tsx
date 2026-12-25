@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Award, CheckCircle2, Lock } from 'lucide-react';
+import { Award, CheckCircle2, HelpCircle, Lock } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { AnimatedCounter, AnimatedTitle, useMotionPrefs } from '../components/TactileUI';
-import { SPRING_BOUNCY, SPRING_LIQUID, burstStickerConfetti } from '../lib/motionPresets';
+import { LiquidProgressTube } from '../components/LiquidEffects';
+import { SPRING_BOUNCY, burstStickerConfetti } from '../lib/motionPresets';
 import { playPop } from '../lib/sound';
 
 export const AchievementsView: React.FC = () => {
@@ -23,19 +24,25 @@ export const AchievementsView: React.FC = () => {
       0
     );
 
+    const foundEggs = new Set(settings.compareEasterEggs || []);
+
     return [
-      { id: 'first', title: 'Kolektor Pemula', desc: 'Memiliki minimal 1 karakter.', cur: characters.length, target: 1, color: '#10B981' },
-      { id: 'trio', title: 'Trio Pertama', desc: 'Mengumpulkan 3 karakter lengkap.', cur: characters.length, target: 3, color: '#2563EB' },
-      { id: 'ten', title: 'Kurator Antusias', desc: 'Mengumpulkan 10 karakter di koleksimu.', cur: characters.length, target: 10, color: '#7C3AED' },
-      { id: 'worlds', title: 'Penjelajah Multiverse', desc: 'Memiliki minimal 3 fandom/universe.', cur: fandoms.length, target: 3, color: '#F97316' },
-      { id: 'fav', title: 'Kurator Panggung', desc: 'Menandai minimal 3 karakter favorit.', cur: favCount, target: 3, color: '#D97706' },
-      { id: 'height', title: 'Pengukur Presisi', desc: 'Mengisi tinggi cm untuk 3 karakter.', cur: withHeight, target: 3, color: '#0D9488' },
-      { id: 'rel', title: 'Perangkai Kisah', desc: 'Mencatat minimal 3 hubungan karakter.', cur: relationships.length, target: 3, color: '#8B5CF6' },
-      { id: 'fold', title: 'Pengarsip Rapi', desc: 'Membuat minimal 2 folder 3D.', cur: folders.length, target: 2, color: '#4F46E5' },
-      { id: 'lineup', title: 'Arsitek Skala', desc: 'Menyimpan susunan perbandingan tinggi.', cur: lineups.length, target: 1, color: '#0284C7' },
-      { id: 'gallery', title: 'Fotografer Koleksi', desc: 'Mengarsipkan 5 foto atau lebih.', cur: totalPhotos, target: 5, color: '#0EA5E9' },
-      { id: 'sil', title: 'Mata Elang', desc: 'Raih streak 3 pada Tebak Siluet.', cur: settings.silhouetteBestStreak, target: 3, color: '#DB2777' },
-      { id: 'tour', title: 'Penguasa Arena', desc: 'Selesaikan 1 Turnamen Favorit.', cur: totalWins, target: 1, color: '#E11D48' },
+      { id: 'first', title: 'Kolektor Pemula', desc: 'Memiliki minimal 1 karakter.', cur: characters.length, target: 1, color: '#10B981', secret: false },
+      { id: 'trio', title: 'Trio Pertama', desc: 'Mengumpulkan 3 karakter lengkap.', cur: characters.length, target: 3, color: '#2563EB', secret: false },
+      { id: 'ten', title: 'Kurator Antusias', desc: 'Mengumpulkan 10 karakter di koleksimu.', cur: characters.length, target: 10, color: '#7C3AED', secret: false },
+      { id: 'worlds', title: 'Penjelajah Multiverse', desc: 'Memiliki minimal 3 fandom/universe.', cur: fandoms.length, target: 3, color: '#F97316', secret: false },
+      { id: 'fav', title: 'Kurator Panggung', desc: 'Menandai minimal 3 karakter favorit.', cur: favCount, target: 3, color: '#D97706', secret: false },
+      { id: 'height', title: 'Pengukur Presisi', desc: 'Mengisi tinggi cm untuk 3 karakter.', cur: withHeight, target: 3, color: '#0D9488', secret: false },
+      { id: 'rel', title: 'Perangkai Kisah', desc: 'Mencatat minimal 3 hubungan karakter.', cur: relationships.length, target: 3, color: '#8B5CF6', secret: false },
+      { id: 'fold', title: 'Pengarsip Rapi', desc: 'Membuat minimal 2 folder 3D.', cur: folders.length, target: 2, color: '#4F46E5', secret: false },
+      { id: 'lineup', title: 'Arsitek Skala', desc: 'Menyimpan susunan perbandingan tinggi.', cur: lineups.length, target: 1, color: '#0284C7', secret: false },
+      { id: 'gallery', title: 'Fotografer Koleksi', desc: 'Mengarsipkan 5 foto atau lebih.', cur: totalPhotos, target: 5, color: '#0EA5E9', secret: false },
+      { id: 'sil', title: 'Mata Elang', desc: 'Raih streak 3 pada Tebak Siluet.', cur: settings.silhouetteBestStreak, target: 3, color: '#DB2777', secret: false },
+      { id: 'tour', title: 'Penguasa Arena', desc: 'Selesaikan 1 Turnamen Favorit.', cur: totalWins, target: 1, color: '#E11D48', secret: false },
+      { id: 'egg_duck', title: 'Sahabat Bebek', desc: 'Menemukan bebek karet yang bisa dilempar di layar perbandingan.', cur: foundEggs.has('egg_duck') ? 1 : 0, target: 1, color: '#F59E0B', secret: true },
+      { id: 'egg_fusion', title: 'Fusi Kosmik', desc: 'Menyatukan dua karakter menjadi gabungan lucu.', cur: foundEggs.has('egg_fusion') ? 1 : 0, target: 1, color: '#EC4899', secret: true },
+      { id: 'egg_vortex', title: 'Pengendali Pusaran', desc: 'Menciptakan pusaran air dengan lingkaran jari.', cur: foundEggs.has('egg_vortex') ? 1 : 0, target: 1, color: '#06B6D4', secret: true },
+      { id: 'egg_whale', title: 'Saksi Paus Raksasa', desc: 'Beruntung melihat paus raksasa melintas di balik air.', cur: foundEggs.has('egg_whale') ? 1 : 0, target: 1, color: '#3B82F6', secret: true },
     ];
   }, [characters, fandoms, folders, relationships, lineups, settings]);
 
@@ -77,15 +84,12 @@ export const AchievementsView: React.FC = () => {
             <AnimatedCounter value={totalPct} suffix="%" />
           </span>
         </div>
-        <div className="h-3 rounded-sm bg-white dark:bg-[#14161B] overflow-hidden">
-          <motion.div
-            className="h-full w-full rounded-sm bg-[#0047FF] origin-left"
-            initial={isHemat ? false : { scaleX: 0 }}
-            whileInView={{ scaleX: unlockedCount / badges.length }}
-            viewport={{ once: true, amount: 'some' }}
-            transition={isHemat ? { duration: 0.14 } : SPRING_LIQUID}
-          />
-        </div>
+        <LiquidProgressTube
+          value={totalPct}
+          color="#0047FF"
+          heightClass="h-3.5"
+          animated={!isHemat}
+        />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -99,17 +103,15 @@ export const AchievementsView: React.FC = () => {
             <motion.button
               key={b.id}
               type="button"
-              initial={isHemat ? false : { opacity: 0, y: 12 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 'some', margin: '100px 0px' }}
+              initial={isHemat ? false : { opacity: 0.7, y: 8 }}
               animate={
                 isHemat
-                  ? undefined
+                  ? { opacity: 1, y: 0 }
                   : isRattling
-                  ? { x: [0, -5, 5, -3, 0] }
+                  ? { opacity: 1, y: 0, x: [0, -5, 5, -3, 0] }
                   : isNewlyUnlocked
-                  ? { scale: [1, 1.05, 1] }
-                  : undefined
+                  ? { opacity: 1, y: 0, scale: [1, 1.04, 1] }
+                  : { opacity: 1, y: 0 }
               }
               onClick={() => {
                 if (!unlocked) {
@@ -132,7 +134,11 @@ export const AchievementsView: React.FC = () => {
                   : { ...SPRING_BOUNCY, delay: Math.min(0.24, idx * 0.035) }
               }
               className={`relative overflow-hidden text-left p-5 rounded-lg bg-[#EEF1F5] dark:bg-[#1E2129] space-y-3 transition-opacity group ${
-                unlocked ? 'cursor-pointer' : 'opacity-70 cursor-pointer'
+                unlocked
+                  ? 'cursor-pointer'
+                  : b.secret
+                  ? 'opacity-75 cursor-pointer border border-dashed border-[#111318]/20 dark:border-white/20'
+                  : 'opacity-70 cursor-pointer'
               }`}
             >
               {/* Glossy shimmer sweep on unlocked badges */}
@@ -159,7 +165,7 @@ export const AchievementsView: React.FC = () => {
                   whileHover={unlocked && !isHemat ? { rotateY: spins * 360 + 180 } : undefined}
                   transition={{ type: 'spring', stiffness: 210, damping: 18 }}
                 >
-                  {unlocked ? <Award size={20} /> : <Lock size={18} />}
+                  {unlocked ? <Award size={20} /> : b.secret ? <HelpCircle size={18} /> : <Lock size={18} />}
                 </motion.div>
                 {unlocked && (
                   <CheckCircle2 size={18} className="text-[#2BB673] shrink-0" />
@@ -167,31 +173,23 @@ export const AchievementsView: React.FC = () => {
               </div>
               <div className="relative z-10">
                 <h2 className="font-display font-extrabold text-base text-[#111318] dark:text-white">
-                  {b.title}
+                  {b.secret && !unlocked ? '???' : b.title}
                 </h2>
-                <p className="text-xs text-[#111318]/60 dark:text-white/60 mt-0.5">{b.desc}</p>
+                <p className="text-xs text-[#111318]/60 dark:text-white/60 mt-0.5">
+                  {b.secret && !unlocked ? '???' : b.desc}
+                </p>
               </div>
               <div className="space-y-1 relative z-10">
                 <div className="flex justify-between text-[11px] font-bold tabular-nums text-[#111318]/55 dark:text-white/55">
                   <span>{Math.min(b.cur, b.target)} / {b.target}</span>
                   <span>{pct}%</span>
                 </div>
-                <div className="h-1.5 rounded-sm bg-white dark:bg-[#14161B] overflow-hidden">
-                  <motion.div
-                    className="h-full w-full rounded-sm origin-left"
-                    initial={isHemat ? false : { scaleX: 0 }}
-                    whileInView={{ scaleX: pct / 100 }}
-                    viewport={{ once: true, amount: 'some' }}
-                    transition={
-                      isHemat
-                        ? { duration: 0.14 }
-                        : { ...SPRING_LIQUID, delay: Math.min(0.22, idx * 0.03) }
-                    }
-                    style={{
-                      backgroundColor: unlocked ? b.color : '#94A3B8',
-                    }}
-                  />
-                </div>
+                <LiquidProgressTube
+                  value={pct}
+                  color={unlocked ? b.color : '#64748B'}
+                  heightClass="h-2.5"
+                  animated={!isHemat}
+                />
               </div>
             </motion.button>
           );
