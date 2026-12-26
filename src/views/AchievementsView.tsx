@@ -43,6 +43,8 @@ export const AchievementsView: React.FC = () => {
       { id: 'egg_fusion', title: 'Fusi Kosmik', desc: 'Menyatukan dua karakter menjadi gabungan lucu.', cur: foundEggs.has('egg_fusion') ? 1 : 0, target: 1, color: '#EC4899', secret: true },
       { id: 'egg_vortex', title: 'Pengendali Pusaran', desc: 'Menciptakan pusaran air dengan lingkaran jari.', cur: foundEggs.has('egg_vortex') ? 1 : 0, target: 1, color: '#06B6D4', secret: true },
       { id: 'egg_whale', title: 'Saksi Paus Raksasa', desc: 'Beruntung melihat paus raksasa melintas di balik air.', cur: foundEggs.has('egg_whale') ? 1 : 0, target: 1, color: '#3B82F6', secret: true },
+      { id: 'egg_glass_breaker', title: 'Pemecah Kaca', desc: 'Memecahkan gelembung kaca cair di layar pembuka.', cur: foundEggs.has('egg_glass_breaker') ? 1 : 0, target: 1, color: '#38BDF8', secret: true },
+      { id: 'egg_water_master', title: 'Master Air', desc: 'Menemukan seluruh rahasia air di halaman Tier List.', cur: foundEggs.has('egg_water_master') ? 1 : 0, target: 1, color: '#0EA5E9', secret: true },
     ];
   }, [characters, fandoms, folders, relationships, lineups, settings]);
 

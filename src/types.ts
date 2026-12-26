@@ -64,6 +64,8 @@ export interface Character {
   name: string;
   nickname: string;
   fandomId: string; // 'original' or fandom.id
+  /** Optional free-text fandom label; falls back to "Tanpa fandom" when unassigned */
+  fandom?: string;
   subCategory: string;
   origin: string;
   source: string;
@@ -198,6 +200,9 @@ export interface TierList {
   name: string;
   rows: TierRow[];
   updatedAt: string;
+  isBuiltin?: boolean;
+  builtinKey?: 'sd' | 'sssd' | 'egb';
+  hiddenCharacterIds?: string[];
 }
 
 export interface ActivityItem {
@@ -231,7 +236,13 @@ export interface WidgetPreference {
 
 export type MotionIntensity = 'ramai' | 'normal' | 'hemat';
 export type MotionSpeed = 'cepat' | 'normal' | 'santai';
-export type CompareEasterEggId = 'egg_duck' | 'egg_fusion' | 'egg_vortex' | 'egg_whale';
+export type CompareEasterEggId =
+  | 'egg_duck'
+  | 'egg_fusion'
+  | 'egg_vortex'
+  | 'egg_whale'
+  | 'egg_glass_breaker'
+  | 'egg_water_master';
 
 export interface AppSettings {
   themeMode: 'light' | 'dark' | 'system';
@@ -257,6 +268,7 @@ export interface AppSettings {
   characterOrder?: string[];
   folderOrder?: string[];
   compareEasterEggs?: CompareEasterEggId[];
+  activeTierListId?: string;
 }
 
 export interface ExportPayload {

@@ -96,6 +96,7 @@ export const AmbientBackground: React.FC = () => {
     let nextX = 0;
     let nextY = 0;
     const onMove = (e: PointerEvent) => {
+      if (document.documentElement.classList.contains('kk-startup-locked')) return;
       nextX = ((e.clientX / Math.max(1, window.innerWidth)) - 0.5) * (isRamai ? 26 : 14);
       nextY = ((e.clientY / Math.max(1, window.innerHeight)) - 0.5) * (isRamai ? 22 : 12);
       if (rafId !== null) return;

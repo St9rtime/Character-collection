@@ -560,13 +560,19 @@ html[data-nav-dir="back"]::view-transition-new(kk-page) {
 .ambient-drift-b { animation: ambientDriftB 26s ease-in-out infinite; }
 .ambient-drift-c { animation: ambientDriftC 28s ease-in-out infinite; }
 
-/* Pause CSS animations automatically inside offscreen containers or while full overlays cover the view */
+/* Pause CSS animations automatically inside offscreen containers, during startup lock, or while full overlays cover the view */
 [data-offscreen="true"] .anim-spotlight,
 [data-offscreen="true"] .star5-gleam,
 [data-offscreen="true"] .ambient-drift-a,
 [data-offscreen="true"] .ambient-drift-b,
 [data-offscreen="true"] .ambient-drift-c,
 [data-offscreen="true"] .skeleton-shimmer::after,
+html.kk-startup-locked .anim-spotlight,
+html.kk-startup-locked .star5-gleam,
+html.kk-startup-locked .ambient-drift-a,
+html.kk-startup-locked .ambient-drift-b,
+html.kk-startup-locked .ambient-drift-c,
+html.kk-startup-locked .skeleton-shimmer::after,
 html.kk-sheet-open .anim-spotlight,
 html.kk-sheet-open .star5-gleam,
 html.kk-sheet-open .ambient-drift-a,
@@ -891,3 +897,350 @@ input[type="range"].jelly-range[data-dragging="true"]::-moz-range-thumb {
     animation: none !important;
   }
 }
+
+/* ========== STARTUP LOADING SCREEN & ENTRY SCREEN (transform & opacity only) ========== */
+@keyframes kkBootDriftOne {
+  0%, 100% { transform: translate3d(-6%, -4%, 0) scale(1); }
+  50% { transform: translate3d(8%, 6%, 0) scale(1.12); }
+}
+@keyframes kkBootDriftTwo {
+  0%, 100% { transform: translate3d(7%, 5%, 0) scale(1.06); }
+  50% { transform: translate3d(-7%, -6%, 0) scale(0.95); }
+}
+@keyframes kkBootDriftThree {
+  0%, 100% { transform: translate3d(0%, 8%, 0) scale(0.96); }
+  50% { transform: translate3d(6%, -7%, 0) scale(1.08); }
+}
+.kk-boot-drift-1 { animation: kkBootDriftOne 18s ease-in-out infinite; }
+.kk-boot-drift-2 { animation: kkBootDriftTwo 22s ease-in-out infinite; }
+.kk-boot-drift-3 { animation: kkBootDriftThree 26s ease-in-out infinite; }
+
+@keyframes kkDropletPulse {
+  0%, 100% { transform: scale3d(1, 1, 1) rotate(0deg); }
+  25% { transform: scale3d(1.022, 0.982, 1) rotate(-0.6deg); }
+  50% { transform: scale3d(0.986, 1.024, 1) rotate(0.4deg); }
+  75% { transform: scale3d(1.014, 0.99, 1) rotate(-0.3deg); }
+}
+.kk-droplet-pulse {
+  animation: kkDropletPulse 4.6s ease-in-out infinite;
+}
+
+@keyframes kkBubbleWaveScroll {
+  0% { transform: translate3d(0%, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+.kk-bubble-wave-front {
+  animation: kkBubbleWaveScroll 3.2s linear infinite;
+}
+.kk-bubble-wave-back {
+  animation: kkBubbleWaveScroll 4.8s linear infinite reverse;
+}
+
+@keyframes kkGoogleWaterWobble {
+  0% { transform: scale3d(1, 1, 1) skewX(0deg); }
+  18% { transform: scale3d(1.055, 0.92, 1) skewX(-2.5deg) translate3d(-3px, 1px, 0); }
+  36% { transform: scale3d(0.955, 1.055, 1) skewX(2deg) translate3d(3px, -1px, 0); }
+  54% { transform: scale3d(1.032, 0.968, 1) skewX(-1.2deg) translate3d(-2px, 0, 0); }
+  72% { transform: scale3d(0.985, 1.018, 1) skewX(0.7deg) translate3d(1px, 0, 0); }
+  100% { transform: scale3d(1, 1, 1) skewX(0deg); }
+}
+.kk-google-wobble {
+  animation: kkGoogleWaterWobble 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kkGlassCrackShake {
+  0% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  22% { transform: translate3d(-4px, 2px, 0) scale3d(0.965, 1.03, 1); }
+  48% { transform: translate3d(4px, -2px, 0) scale3d(1.028, 0.975, 1); }
+  74% { transform: translate3d(-2px, 1px, 0) scale3d(0.992, 1.008, 1); }
+  100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+}
+.kk-crack-shake {
+  animation: kkGlassCrackShake 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kkBubbleReformPop {
+  0% { opacity: 0; transform: scale3d(0.45, 0.45, 1); }
+  55% { opacity: 1; transform: scale3d(1.08, 0.93, 1); }
+  78% { opacity: 1; transform: scale3d(0.96, 1.04, 1); }
+  100% { opacity: 1; transform: scale3d(1, 1, 1); }
+}
+.kk-bubble-reform {
+  animation: kkBubbleReformPop 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kkEntryPanelReveal {
+  0% { opacity: 0; transform: scale3d(0.88, 0.88, 1); }
+  100% { opacity: 1; transform: scale3d(1, 1, 1); }
+}
+.kk-entry-reveal {
+  animation: kkEntryPanelReveal 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kkEntryBubbleAppear {
+  0% { opacity: 0; transform: scale3d(0.6, 0.6, 1) translate3d(0, 12px, 0); }
+  65% { opacity: 1; transform: scale3d(1.06, 0.96, 1) translate3d(0, -2px, 0); }
+  100% { opacity: 1; transform: scale3d(1, 1, 1) translate3d(0, 0, 0); }
+}
+.kk-entry-bubble-appear {
+  animation: kkEntryBubbleAppear 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kkFingerTapHint {
+  0%, 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  36% { transform: translate3d(0, -3px, 0) scale3d(1.04, 1.04, 1); }
+  52% { transform: translate3d(0, 3px, 0) scale3d(0.9, 0.9, 1); }
+  68% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+}
+.kk-finger-tap-hint {
+  animation: kkFingerTapHint 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes kkTapRingPulse {
+  0%, 35% { transform: scale3d(0.7, 0.7, 1); opacity: 0; }
+  52% { transform: scale3d(0.9, 0.9, 1); opacity: 0.75; }
+  100% { transform: scale3d(1.55, 1.55, 1); opacity: 0; }
+}
+.kk-tap-ring-pulse {
+  animation: kkTapRingPulse 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes kkEntryWaterSweep {
+  0% { transform: translate3d(0, 105%, 0) scale3d(1.04, 1.04, 1); opacity: 0.92; }
+  42% { transform: translate3d(0, -4%, 0) scale3d(1, 1, 1); opacity: 0.98; }
+  100% { transform: translate3d(0, -118%, 0) scale3d(1.02, 1.02, 1); opacity: 0; }
+}
+.kk-entry-water-sweep {
+  animation: kkEntryWaterSweep 620ms cubic-bezier(0.28, 0.78, 0.24, 1) forwards;
+}
+
+[data-boot-paused="true"] .kk-boot-drift-1,
+[data-boot-paused="true"] .kk-boot-drift-2,
+[data-boot-paused="true"] .kk-boot-drift-3,
+[data-boot-paused="true"] .kk-droplet-pulse,
+[data-boot-paused="true"] .kk-bubble-wave-front,
+[data-boot-paused="true"] .kk-bubble-wave-back,
+[data-boot-paused="true"] .kk-liquid-wave-strip,
+[data-boot-paused="true"] .kk-finger-tap-hint,
+[data-boot-paused="true"] .kk-tap-ring-pulse {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kk-boot-drift-1,
+  .kk-boot-drift-2,
+  .kk-boot-drift-3,
+  .kk-droplet-pulse,
+  .kk-bubble-wave-front,
+  .kk-bubble-wave-back,
+  .kk-google-wobble,
+  .kk-crack-shake,
+  .kk-bubble-reform,
+  .kk-entry-reveal,
+  .kk-entry-bubble-appear,
+  .kk-finger-tap-hint,
+  .kk-tap-ring-pulse,
+  .kk-entry-water-sweep {
+    animation: none !important;
+  }
+}
+
+/* ========== TIER LIST LIQUID GLASS & 8 EASTER EGGS (transform & opacity only) ========== */
+@keyframes kkTierSlosh {
+  0% { transform: rotate(0deg) translate3d(0, 0, 0); }
+  18% { transform: rotate(-3.4deg) translate3d(-4px, -2px, 0); }
+  38% { transform: rotate(2.6deg) translate3d(4px, 1px, 0); }
+  58% { transform: rotate(-1.6deg) translate3d(-2px, 0, 0); }
+  78% { transform: rotate(0.9deg) translate3d(1px, 0, 0); }
+  100% { transform: rotate(0deg) translate3d(0, 0, 0); }
+}
+.kk-tier-slosh {
+  animation: kkTierSlosh 760ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kkTierSwirlDrain {
+  0% { transform: translate3d(0, 0%, 0) rotate(0deg) scale3d(1, 1, 1); opacity: 1; }
+  45% { transform: translate3d(0, 28%, 0) rotate(12deg) scale3d(0.92, 0.65, 1); opacity: 0.9; }
+  78% { transform: translate3d(0, 108%, 0) rotate(-14deg) scale3d(0.45, 0.16, 1); opacity: 0.25; }
+  100% { transform: translate3d(0, 115%, 0) rotate(0deg) scale3d(1, 0.1, 1); opacity: 0; }
+}
+.kk-tier-swirl-drain {
+  animation: kkTierSwirlDrain 680ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes kkTierRippleExpand {
+  0% { transform: translate(-50%, -50%) scale3d(0.15, 0.15, 1); opacity: 0.85; }
+  100% { transform: translate(-50%, -50%) scale3d(2.8, 2.8, 1); opacity: 0; }
+}
+.kk-tier-ripple {
+  animation: kkTierRippleExpand 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes kkTierDownloadDrop {
+  0% { transform: translate3d(0, -34px, 0) scale3d(0.85, 1.25, 1); opacity: 0; }
+  25% { opacity: 1; }
+  72% { transform: translate3d(0, 0px, 0) scale3d(0.9, 1.2, 1); opacity: 1; }
+  100% { transform: translate3d(0, 6px, 0) scale3d(1.6, 0.4, 1); opacity: 0; }
+}
+.kk-tier-dl-drop {
+  animation: kkTierDownloadDrop 440ms cubic-bezier(0.4, 0, 0.85, 0.5) forwards;
+}
+
+@keyframes kkTierGoldRain {
+  0% { transform: translate3d(0, -30px, 0) rotate(0deg); opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 0.95; }
+  100% { transform: translate3d(var(--dx, 14px), 108vh, 0) rotate(var(--rot, 180deg)); opacity: 0; }
+}
+.kk-tier-gold-drop {
+  animation: kkTierGoldRain var(--dur, 2.4s) linear var(--delay, 0s) forwards;
+}
+
+@keyframes kkTierVortexSpin {
+  0% { transform: translate(-50%, -50%) scale3d(0.2, 0.2, 1) rotate(0deg); opacity: 0; }
+  20% { transform: translate(-50%, -50%) scale3d(1, 1, 1) rotate(210deg); opacity: 0.95; }
+  82% { transform: translate(-50%, -50%) scale3d(1.06, 1.06, 1) rotate(980deg); opacity: 0.88; }
+  100% { transform: translate(-50%, -50%) scale3d(0.15, 0.15, 1) rotate(1320deg); opacity: 0; }
+}
+.kk-tier-vortex {
+  animation: kkTierVortexSpin 2800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes kkTierTidalWave {
+  0% { transform: translate3d(-115%, 0, 0) skewX(-6deg); opacity: 0; }
+  14% { opacity: 0.96; }
+  82% { opacity: 0.92; }
+  100% { transform: translate3d(115%, 0, 0) skewX(4deg); opacity: 0; }
+}
+.kk-tier-wave-sweep {
+  animation: kkTierTidalWave 1650ms cubic-bezier(0.32, 0.72, 0.24, 1) forwards;
+}
+
+@keyframes kkTierWhaleSwim {
+  0% { transform: translate3d(-110%, 0, 0); opacity: 0; }
+  12% { opacity: 0.85; }
+  85% { opacity: 0.85; }
+  100% { transform: translate3d(125vw, -16px, 0); opacity: 0; }
+}
+.kk-tier-whale-swim {
+  animation: kkTierWhaleSwim 5200ms cubic-bezier(0.35, 0.1, 0.65, 0.9) forwards;
+}
+
+@keyframes kkTierDuckFloat {
+  0% { transform: translate3d(-24px, 0px, 0) rotate(-6deg); opacity: 0; }
+  10% { opacity: 1; }
+  25% { transform: translate3d(68px, -6px, 0) rotate(5deg); }
+  50% { transform: translate3d(165px, 2px, 0) rotate(-4deg); }
+  75% { transform: translate3d(260px, -5px, 0) rotate(6deg); }
+  90% { opacity: 1; }
+  100% { transform: translate3d(340px, 0px, 0) rotate(-3deg); opacity: 0; }
+}
+.kk-tier-duck-swim {
+  animation: kkTierDuckFloat 4400ms ease-in-out forwards;
+}
+
+@keyframes kkTierBubbleFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); }
+  33% { transform: translate3d(-4px, -10px, 0) scale3d(1.04, 0.96, 1); }
+  66% { transform: translate3d(5px, -5px, 0) scale3d(0.97, 1.03, 1); }
+}
+.kk-tier-bubble-float {
+  animation: kkTierBubbleFloat 1900ms ease-in-out infinite;
+}
+
+@keyframes kkTierRainbowFlow {
+  0% { transform: translate3d(-25%, 0, 0) scale3d(1.2, 1.2, 1); opacity: 0; }
+  18% { opacity: 0.78; }
+  76% { opacity: 0.72; }
+  100% { transform: translate3d(25%, 0, 0) scale3d(1.3, 1.3, 1); opacity: 0; }
+}
+.kk-tier-rainbow-flow {
+  animation: kkTierRainbowFlow 3600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes kkTierIceShardPop {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale3d(1, 1, 1); opacity: 1; }
+  100% { transform: translate3d(var(--ix, 40px), var(--iy, 40px), 0) rotate(var(--ir, 140deg)) scale3d(0.3, 0.3, 1); opacity: 0; }
+}
+.kk-tier-ice-shard {
+  animation: kkTierIceShardPop 620ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes kkTierDropSplash {
+  0% { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); opacity: 0.95; }
+  100% { transform: translate3d(var(--sx, 30px), var(--sy, -30px), 0) scale3d(0.25, 0.25, 1); opacity: 0; }
+}
+.kk-tier-splash-dot {
+  animation: kkTierDropSplash 480ms cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+@keyframes kkTierTrailFade {
+  0% { transform: translate(-50%, -50%) scale3d(1, 1, 1); opacity: 0.65; }
+  100% { transform: translate(-50%, -50%) scale3d(0.2, 0.2, 1); opacity: 0; }
+}
+.kk-tier-trail-dot {
+  animation: kkTierTrailFade 360ms ease-out forwards;
+}
+
+@keyframes kkTierJellyBounce {
+  0% { transform: scale3d(0.84, 1.18, 1); }
+  28% { transform: scale3d(1.14, 0.88, 1); }
+  54% { transform: scale3d(0.94, 1.07, 1); }
+  78% { transform: scale3d(1.04, 0.97, 1); }
+  100% { transform: scale3d(1, 1, 1); }
+}
+.kk-tier-jelly {
+  animation: kkTierJellyBounce 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes kkTierCrackFade {
+  0% { opacity: 0; transform: scale3d(0.96, 0.96, 1); }
+  8% { opacity: 0.85; transform: scale3d(1, 1, 1); }
+  72% { opacity: 0.72; transform: scale3d(1, 1, 1); }
+  100% { opacity: 0; transform: scale3d(1.02, 1.02, 1); }
+}
+.kk-tier-crack-fade {
+  animation: kkTierCrackFade 3600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes kkTierGlassWipe {
+  0% { transform: translate3d(-115%, 0, 0) skewX(-11deg); opacity: 0; }
+  18% { opacity: 0.96; }
+  82% { opacity: 0.92; }
+  100% { transform: translate3d(calc(100vw + 25%), 0, 0) skewX(-11deg); opacity: 0; }
+}
+.kk-tier-glass-wipe {
+  animation: kkTierGlassWipe 560ms cubic-bezier(0.26, 0.78, 0.3, 1) forwards;
+}
+
+@keyframes kkTierWipeFade {
+  0% { opacity: 0; }
+  35% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+.kk-tier-wipe-fade {
+  animation: kkTierWipeFade 280ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kk-tier-slosh,
+  .kk-tier-swirl-drain,
+  .kk-tier-ripple,
+  .kk-tier-dl-drop,
+  .kk-tier-gold-drop,
+  .kk-tier-vortex,
+  .kk-tier-wave-sweep,
+  .kk-tier-whale-swim,
+  .kk-tier-duck-swim,
+  .kk-tier-bubble-float,
+  .kk-tier-rainbow-flow,
+  .kk-tier-crack-fade,
+  .kk-tier-glass-wipe,
+  .kk-tier-ice-shard,
+  .kk-tier-splash-dot,
+  .kk-tier-trail-dot,
+  .kk-tier-jelly {
+    animation: none !important;
+  }
+}
+

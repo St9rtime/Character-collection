@@ -12,6 +12,7 @@ import {
 import { setSoundEnabled } from '../lib/sound';
 import { setFrameLoopTargetFps } from '../lib/frameLoop';
 import { getScrollTop, setScrollTop } from '../lib/scrollContainer';
+import { recordStartupError, STEP_TIMEOUT_MS, withStepTimeout } from '../lib/startupLoader';
 import {
   SEED_ACTIVITIES,
   SEED_CHARACTERS,
@@ -116,7 +117,7 @@ interface AppContextValue {
   compareLoading: CompareLoadingState | null;
   dismissCompareLoading: () => void;
   setComparePickedIds: (mode: 'tinggi' | 'statistik', ids: string[]) => void;
-  unlockCompareEasterEgg: (id: CompareEasterEggId) => Promise<void>;
+  unlockCompareEasterEgg: (id: CompareEasterEggId, silent?: boolean) => Promise<void>;
   searchOpen: boolean;
   setSearchOpen: (open: boolean) => void;
 
@@ -179,6 +180,7 @@ interface AppContextValue {
 
   // TierList mutations
   saveTierList: (tl: TierList) => Promise<void>;
+  deleteTierList: (id: string) => Promise<void>;
 
   // Draft mutations
   saveDraft: (draft: CharacterDraft) => Promise<void>;
@@ -330,12 +332,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  // Load IndexedDB on boot and seed initial 3 original characters if empty
+  // Load IndexedDB on boot and seed initial 3 original characters if empty (8s timeout guard)
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const db = await loadFullDB();
+        const dbRes = await withStepTimeout(
+          loadFullDB(),
+          'Memuat koleksi karakter',
+          STEP_TIMEOUT_MS,
+          'IndexedDB'
+        );
+        if (!dbRes.ok || !dbRes.value) {
+          throw dbRes.error || new Error('Database tidak merespons tepat waktu');
+        }
+        const db = dbRes.value;
         if (!db.seeded) {
           await Promise.all([
             putMany('fandoms', SEED_FANDOMS),
@@ -419,7 +430,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setSettings(mergedSettings);
         }
       } catch (err) {
-        console.error('Gagal memuat IndexedDB:', err);
+        recordStartupError('Memuat koleksi karakter', err, 'Fallback ke data bawaan');
+        if (!mounted) return;
         setFandoms(SEED_FANDOMS);
         setAllCharacters(SEED_CHARACTERS);
         setRelationships(SEED_RELATIONSHIPS);
@@ -903,9 +915,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const saveTierList = useCallback(async (tl: TierList) => {
     setTierLists((prev) => {
       const exists = prev.some((t) => t.id === tl.id);
-      return exists ? prev.map((t) => (t.id === tl.id ? tl : t)) : [tl, ...prev];
+      return exists ? prev.map((t) => (t.id === tl.id ? tl : t)) : [...prev, tl];
     });
     await putOne('tierLists', tl);
+  }, []);
+
+  const deleteTierList = useCallback(async (id: string) => {
+    setTierLists((prev) => prev.filter((t) => t.id !== id));
+    await deleteOne('tierLists', id);
   }, []);
 
   const saveDraft = useCallback(async (draft: CharacterDraft) => {
@@ -1414,7 +1431,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const unlockCompareEasterEgg = useCallback(async (eggId: CompareEasterEggId) => {
+  const unlockCompareEasterEgg = useCallback(async (eggId: CompareEasterEggId, silent = false) => {
     const existing = settingsRef.current.compareEasterEggs || [];
     if (existing.includes(eggId)) return;
     setSettings((prev) => {
@@ -1432,7 +1449,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setKV('settings', next).catch(console.error);
       return next;
     });
-    pushToast({ text: 'Lencana rahasia terbuka!', kind: 'success' });
+    if (!silent) {
+      pushToast({ text: 'Lencana rahasia terbuka!', kind: 'success' });
+    }
   }, [pushToast]);
 
   const startEditCharacter = useCallback((id: string | null, prefill?: Partial<Character>) => {
@@ -1601,6 +1620,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveHuntItem,
       deleteHuntItem,
       saveTierList,
+      deleteTierList,
       saveDraft,
       deleteDraft,
       updateSettings,
@@ -1685,6 +1705,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveHuntItem,
       deleteHuntItem,
       saveTierList,
+      deleteTierList,
       saveDraft,
       deleteDraft,
       updateSettings,

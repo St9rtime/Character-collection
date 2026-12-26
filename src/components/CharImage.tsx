@@ -23,36 +23,68 @@ interface CharImageProps {
 
 const cutoutMemo = new Map<string, string>();
 const loadedUrls = new Set<string>();
+const failedUrls = new Set<string>();
 const pendingDecode = new Map<string, Promise<string>>();
+
+export interface ImageDecodeResult {
+  ok: boolean;
+  url: string;
+  reason?: string;
+}
+
+/** Decode an image URL and return explicit success/failure status without throwing */
+export function tryDecodeImageUrl(url: string): Promise<ImageDecodeResult> {
+  if (!url) return Promise.resolve({ ok: false, url: '', reason: 'URL gambar kosong' });
+  if (loadedUrls.has(url)) return Promise.resolve({ ok: true, url });
+  if (failedUrls.has(url)) return Promise.resolve({ ok: false, url, reason: 'Gambar gagal dimuat' });
+
+  return new Promise<ImageDecodeResult>((resolve) => {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    let finished = false;
+    const succeed = () => {
+      if (finished) return;
+      finished = true;
+      loadedUrls.add(url);
+      resolve({ ok: true, url });
+    };
+    const fail = (reason = 'Gambar gagal dimuat') => {
+      if (finished) return;
+      finished = true;
+      failedUrls.add(url);
+      resolve({ ok: false, url, reason });
+    };
+
+    img.onload = () => {
+      if (img.naturalWidth === 0) {
+        fail('Dimensi gambar tidak valid');
+        return;
+      }
+      if (typeof img.decode === 'function') {
+        img.decode().then(succeed).catch(() => {
+          if (img.complete && img.naturalWidth > 0) succeed();
+          else fail('Gagal mendekode gambar');
+        });
+      } else {
+        succeed();
+      }
+    };
+    img.onerror = () => fail('Gagal mengunduh gambar');
+    img.src = url;
+  });
+}
 
 /** Decode an image URL into the browser cache so it renders immediately on frame 1 */
 export function decodeImageUrl(url: string): Promise<string> {
   if (!url) return Promise.resolve('');
   if (loadedUrls.has(url)) return Promise.resolve(url);
+  if (failedUrls.has(url)) return Promise.resolve(url);
   const existing = pendingDecode.get(url);
   if (existing) return existing;
-  const p = new Promise<string>((resolve) => {
-    const img = new Image();
-    img.referrerPolicy = 'no-referrer';
-    img.decoding = 'async';
-    img.src = url;
-    const done = () => {
-      loadedUrls.add(url);
-      pendingDecode.delete(url);
-      resolve(url);
-    };
-    if (typeof img.decode === 'function') {
-      img.decode().then(done).catch(() => {
-        if (img.complete) done();
-        else {
-          img.onload = done;
-          img.onerror = done;
-        }
-      });
-    } else {
-      img.onload = done;
-      img.onerror = done;
-    }
+  const p = tryDecodeImageUrl(url).then((res) => {
+    pendingDecode.delete(url);
+    return res.url;
   });
   pendingDecode.set(url, p);
   return p;
